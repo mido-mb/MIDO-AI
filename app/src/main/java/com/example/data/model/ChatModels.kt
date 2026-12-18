@@ -16,7 +16,7 @@ enum class AiEngine(
         displayName = "Gemini",
         arabicBadge = "Gemini",
         stageColor = Color(0xFF0BB4F6), // Blue
-        defaultModel = "gemini-2.5-flash",
+        defaultModel = "gemini-3.5-flash-lite",
         keyConsoleUrl = "https://aistudio.google.com/app/apikey",
         keyConsoleName = "Google AI Studio"
     ),
@@ -25,7 +25,7 @@ enum class AiEngine(
         displayName = "Groq",
         arabicBadge = "Groq",
         stageColor = Color(0xFFF05138), // Orange-Red
-        defaultModel = "llama-3.3-70b-versatile",
+        defaultModel = "openai/gpt-oss-120b",
         keyConsoleUrl = "https://console.groq.com/keys",
         keyConsoleName = "console.groq.com"
     ),
@@ -34,7 +34,7 @@ enum class AiEngine(
         displayName = "OpenRouter",
         arabicBadge = "OpenRouter",
         stageColor = Color(0xFF1E293B), // Black/Dark
-        defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
+        defaultModel = "openrouter/free",
         keyConsoleUrl = "https://openrouter.ai/keys",
         keyConsoleName = "openrouter.ai/keys"
     ),

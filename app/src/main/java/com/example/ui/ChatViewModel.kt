@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -24,6 +25,7 @@ import com.example.data.update.UpdateManager
 import com.example.data.update.UpdateUiState
 import com.example.ui.voice.VoiceInputManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
+data class QuotaFailoverPrompt(
+    val failedMessage: MessageEntity,
+    val fallbackEngine: AiEngine
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -43,7 +50,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         application,
         ChatDatabase::class.java,
         "mido_ai_chat.db"
-    ).fallbackToDestructiveMigration().build()
+    ).addMigrations(ChatDatabase.MIGRATION_1_2).build()
 
     val securePreferences = SecurePreferences(application)
     val repository = ChatRepository(
@@ -72,6 +79,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // Group chat round tracker (e.g. "الجولة 1 من 2 (رد 2/6)")
     private val _groupRoundInfo = MutableStateFlow<String?>(null)
     val groupRoundInfo: StateFlow<String?> = _groupRoundInfo.asStateFlow()
+    private val _quotaFailoverPrompt = MutableStateFlow<QuotaFailoverPrompt?>(null)
+    val quotaFailoverPrompt: StateFlow<QuotaFailoverPrompt?> = _quotaFailoverPrompt.asStateFlow()
 
     val conversations: StateFlow<List<ConversationSummary>> = selectedEngine
         .flatMapLatest { engine -> repository.observeConversations(engine) }
@@ -82,6 +91,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _currentConversationId = MutableStateFlow<Long?>(null)
     val currentConversationId: StateFlow<Long?> = _currentConversationId.asStateFlow()
+    private val _nextStep = MutableStateFlow<String?>(null)
+    val nextStep: StateFlow<String?> = _nextStep.asStateFlow()
 
     val messages: StateFlow<List<MessageEntity>> = _currentConversationId
         .flatMapLatest { convId ->
@@ -97,12 +108,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pendingImagePath = MutableStateFlow<String?>(null)
     val pendingImagePath: StateFlow<String?> = _pendingImagePath.asStateFlow()
+    private val _attachmentError = MutableStateFlow<String?>(null)
+    val attachmentError: StateFlow<String?> = _attachmentError.asStateFlow()
 
     private val _isStreaming = MutableStateFlow(false)
     val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
     private val _hasReceivedFirstToken = MutableStateFlow(false)
     val hasReceivedFirstToken: StateFlow<Boolean> = _hasReceivedFirstToken.asStateFlow()
+    private val _talkTokenSequence = MutableStateFlow(0)
+    val talkTokenSequence: StateFlow<Int> = _talkTokenSequence.asStateFlow()
 
     private val _isSlowWaiting = MutableStateFlow(false)
     val isSlowWaiting: StateFlow<Boolean> = _isSlowWaiting.asStateFlow()
@@ -158,6 +173,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val dailyTokens: StateFlow<Int> = securePreferences.dailyTokens
 
     private var streamJob: Job? = null
+    private var streamGeneration = 0
     private var tapReactionJob: Job? = null
     private var slowWaitingJob: Job? = null
 
@@ -167,6 +183,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val latest = repository.getLatestConversation()
+            _nextStep.value = latest?.nextStep
             if (!latest?.nextStep.isNullOrBlank()) {
                 _dynamicLaunchGreeting.value = "أهلاً يا Mido 🌹 وقفنا عند: ${latest?.nextStep}"
             }
@@ -208,6 +225,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setNextStep(value: String) {
+        val conversationId = _currentConversationId.value ?: return
+        val cleaned = value.trim().takeIf { it.isNotEmpty() }
+        _nextStep.value = cleaned
+        viewModelScope.launch {
+            repository.updateConversationNextStep(conversationId, cleaned)
+        }
+    }
+
+    fun askEngineDirectly(engine: AiEngine) {
+        if (selectedEngine.value != AiEngine.GROUP || _isStreaming.value) return
+        val question = messages.value.lastOrNull { it.role == ChatRepository.ROLE_USER }
+            ?.content
+            .orEmpty()
+        if (question.isNotBlank()) sendMessage(forcedText = question, targetedEngine = engine)
+    }
+
     fun onEngineSelected(engine: AiEngine) {
         if (selectedEngine.value == engine) return
         stopStreaming()
@@ -217,6 +251,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _lastErrorType.value = null
         _pendingImagePath.value = null
         _groupRoundInfo.value = null
+        _nextStep.value = null
     }
 
     fun setStageSizeRatio(ratio: Float) {
@@ -317,6 +352,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearVoiceError() {
+        voiceInputManager.clearError()
+    }
+
     fun addManualMemory(note: String) {
         viewModelScope.launch {
             repository.addMemory(note)
@@ -334,6 +373,64 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val savedPath = repository.savePickedImageToAppStorage(uri)
             if (savedPath != null) {
                 _pendingImagePath.value = savedPath
+                _attachmentError.value = null
+            } else {
+                _attachmentError.value = "تعذر قراءة الصورة المرفقة."
+            }
+        }
+    }
+
+    fun attachFile(uri: Uri) {
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            val mimeType = resolver.getType(uri).orEmpty().lowercase()
+            val displayName = resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+                } else {
+                    null
+                }
+            }.orEmpty()
+            val extension = displayName.substringAfterLast('.', "").lowercase()
+
+            when {
+                mimeType.startsWith("image/") -> {
+                    val savedPath = repository.savePickedImageToAppStorage(uri)
+                    if (savedPath != null) {
+                        _pendingImagePath.value = savedPath
+                        _attachmentError.value = null
+                    } else {
+                        _attachmentError.value = "تعذر قراءة الصورة المرفقة."
+                    }
+                }
+                extension in setOf("txt", "md", "csv", "json") -> {
+                    val contents = repository.readPickedText(uri)
+                    if (contents != null) {
+                        _composerText.value = listOf(
+                            _composerText.value.trim(),
+                            "محتوى الملف $displayName:\n$contents"
+                        ).filter { it.isNotBlank() }.joinToString("\n\n")
+                        _attachmentError.value = null
+                    } else {
+                        _attachmentError.value = "تعذر قراءة الملف النصي أو تجاوز حجمه الحد المسموح."
+                    }
+                }
+                extension == "pdf" || mimeType == "application/pdf" -> {
+                    val savedPath = repository.savePickedAttachmentToAppStorage(uri)
+                    if (savedPath != null) {
+                        _pendingImagePath.value = savedPath
+                        _attachmentError.value = null
+                    } else {
+                        _attachmentError.value = "تعذر قراءة ملف PDF أو تجاوز حجمه الحد المسموح."
+                    }
+                }
+                else -> _attachmentError.value = "نوع الملف غير مدعوم. يمكن إرفاق صورة أو PDF أو ملف نصي."
             }
         }
     }
@@ -342,12 +439,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _pendingImagePath.value = null
     }
 
+    fun clearAttachmentError() {
+        _attachmentError.value = null
+    }
+
     fun startNewChat() {
         stopStreaming()
         _currentConversationId.value = null
         _lastErrorType.value = null
         _pendingImagePath.value = null
         _groupRoundInfo.value = null
+        _nextStep.value = null
     }
 
     fun selectConversation(conversationId: Long) {
@@ -358,6 +460,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val conv = repository.getConversation(conversationId)
             if (conv != null) {
+                _nextStep.value = conv.nextStep
                 _activeMode.value = ChatMode.fromName(conv.modeName)
                 val engine = AiEngine.fromId(conv.engine)
                 if (selectedEngine.value != engine) {
@@ -375,6 +478,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _currentConversationId.value = null
                 _lastErrorType.value = null
                 _groupRoundInfo.value = null
+                _nextStep.value = null
             }
             repository.deleteConversation(conversationId)
         }
@@ -391,6 +495,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _composerText.value = ""
         _pendingImagePath.value = null
         _lastErrorType.value = null
+        _quotaFailoverPrompt.value = null
 
         // 1. SMALL MEMORY DETECTION
         val memoryRegex = Regex("^(?:افتكر إن|افتكر ان|تذكر أن|تذكر ان|احفظ عندك|تذكر|افتكر|remember that)\\s*(.+)$", RegexOption.IGNORE_CASE)
@@ -436,8 +541,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (currentEngine == AiEngine.GROUP && targetedEngine == null) {
                 launchGroupChatSequence(conversationId = convId, prompt = promptText)
             } else {
-                val engineToUse = targetedEngine ?: currentEngine
+                val requestedEngine = targetedEngine ?: currentEngine
+                val fileExtension = imagePath?.substringAfterLast('.', "")?.lowercase()
+                val needsVision = fileExtension in setOf("jpg", "jpeg", "png", "webp", "pdf")
+                val engineToUse = if (
+                    needsVision &&
+                    requestedEngine != AiEngine.GEMINI &&
+                    targetedEngine == null &&
+                    securePreferences.hasKeyForEngine(AiEngine.GEMINI)
+                ) AiEngine.GEMINI else requestedEngine
                 _activeSpeakingEngine.value = engineToUse
+                if (needsVision && engineToUse != AiEngine.GEMINI) {
+                    repository.insertErrorMessage(
+                        conversationId = convId,
+                        errorText = "تحليل الصور وملفات PDF متاح عبر Gemini فقط. أضف مفتاح Gemini أو اختره قبل الإرسال.",
+                        errorType = ChatErrorType.NO_KEY,
+                        failedPrompt = promptText,
+                        failedImagePath = imagePath,
+                        engine = AiEngine.GEMINI
+                    )
+                    return@launch
+                }
                 if (!securePreferences.hasKeyForEngine(engineToUse)) {
                     repository.insertErrorMessage(
                         conversationId = convId,
@@ -486,6 +610,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun resolveQuotaFailover(approved: Boolean) {
+        val request = _quotaFailoverPrompt.value ?: return
+        _quotaFailoverPrompt.value = null
+        if (!approved) return
+
+        viewModelScope.launch {
+            streamJob?.join()
+            retryErrorMessage(request.failedMessage, withEngine = request.fallbackEngine)
+        }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch { updateManager.checkForUpdates(isManualCheck = true) }
+    }
+
+    fun downloadUpdate(info: UpdateInfo) {
+        viewModelScope.launch { updateManager.downloadAndInstallApk(info) }
+    }
+
     private suspend fun buildEnrichedSystemPrompt(base: String): String {
         val sb = StringBuilder(base)
         sb.append("\n").append(languageDialect.value.promptInstruction)
@@ -500,6 +643,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun launchGroupChatSequence(conversationId: Long, prompt: String) {
+        val generation = ++streamGeneration
         streamJob?.cancel()
         _isStreaming.value = true
         _lastErrorType.value = null
@@ -543,10 +687,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } finally {
-                _isStreaming.value = false
-                _groupRoundInfo.value = null
-                _isSlowWaiting.value = false
-                _hasReceivedFirstToken.value = false
+                if (generation == streamGeneration) {
+                    _isStreaming.value = false
+                    _groupRoundInfo.value = null
+                    _isSlowWaiting.value = false
+                    _hasReceivedFirstToken.value = false
+                }
             }
         }
     }
@@ -572,7 +718,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 apiKey = apiKey,
                 modelId = modelId,
                 systemPrompt = systemPrompt,
-                history = history
+                history = history,
+                temperature = temperature.value
             )
         } else {
             openAiClient.streamChat(
@@ -580,7 +727,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 apiKey = apiKey,
                 modelId = modelId,
                 systemPrompt = systemPrompt,
-                history = history
+                history = history,
+                temperature = temperature.value
             )
         }
 
@@ -589,11 +737,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 when (event) {
                     is StreamEvent.Delta -> {
                         _hasReceivedFirstToken.value = true
+                        _talkTokenSequence.value++
                         buffer.append(event.text)
                         repository.updateModelMessage(placeholderId, buffer.toString(), true)
                     }
                     is StreamEvent.Completed -> {
-                        if (buffer.isEmpty()) {
+                        if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
                             repository.deleteMessage(placeholderId)
                         } else {
                             repository.updateModelMessage(placeholderId, buffer.toString(), false)
@@ -601,7 +750,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         securePreferences.addEstimatedTokens(event.totalTokens)
                     }
                     is StreamEvent.Error -> {
-                        if (buffer.isEmpty()) {
+                        if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
                             repository.deleteMessage(placeholderId)
                         } else {
                             repository.updateModelMessage(placeholderId, buffer.toString(), false)
@@ -617,12 +766,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-        } catch (e: Exception) {
-            if (buffer.isNotEmpty()) {
+        } catch (e: CancellationException) {
+            if (buffer.isNotEmpty() && !buffer.toString().trim().equals("null", ignoreCase = true)) {
                 repository.updateModelMessage(placeholderId, buffer.toString(), false)
             } else {
                 repository.deleteMessage(placeholderId)
             }
+            throw e
+        } catch (e: Exception) {
+            if (buffer.isNotEmpty() && !buffer.toString().trim().equals("null", ignoreCase = true)) {
+                repository.updateModelMessage(placeholderId, buffer.toString(), false)
+            } else {
+                repository.deleteMessage(placeholderId)
+            }
+            repository.insertErrorMessage(
+                conversationId = conversationId,
+                errorText = "انقطع الرد قبل اكتماله: ${e.localizedMessage ?: "خطأ غير متوقع"}",
+                errorType = ChatErrorType.API_ERROR,
+                failedPrompt = null,
+                failedImagePath = null,
+                engine = engine
+            )
         }
     }
 
@@ -633,6 +797,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         failedPrompt: String?,
         failedImagePath: String?
     ) {
+        val generation = ++streamGeneration
         streamJob?.cancel()
         slowWaitingJob?.cancel()
 
@@ -665,7 +830,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     apiKey = apiKey,
                     modelId = modelId,
                     systemPrompt = systemPrompt,
-                    history = history
+                    history = history,
+                    temperature = temperature.value
                 )
             } else {
                 openAiClient.streamChat(
@@ -673,7 +839,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     apiKey = apiKey,
                     modelId = modelId,
                     systemPrompt = systemPrompt,
-                    history = history
+                    history = history,
+                    temperature = temperature.value
                 )
             }
 
@@ -686,6 +853,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 _isSlowWaiting.value = false
                                 slowWaitingJob?.cancel()
                             }
+                            _talkTokenSequence.value++
                             buffer.append(event.text)
                             repository.updateModelMessage(
                                 messageId = placeholderId,
@@ -695,7 +863,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         is StreamEvent.Completed -> {
-                            if (buffer.isEmpty()) {
+                            if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
                                 repository.deleteMessage(placeholderId)
                             } else {
                                 repository.updateModelMessage(
@@ -708,7 +876,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         is StreamEvent.Error -> {
-                            if (buffer.isEmpty()) {
+                            if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
                                 repository.deleteMessage(placeholderId)
                             } else {
                                 repository.updateModelMessage(
@@ -718,7 +886,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                             _lastErrorType.value = event.type
-                            repository.insertErrorMessage(
+                            val errorId = repository.insertErrorMessage(
                                 conversationId = conversationId,
                                 errorText = event.message,
                                 errorType = event.type,
@@ -726,15 +894,62 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 failedImagePath = failedImagePath,
                                 engine = engine
                             )
+                            if (event.type == ChatErrorType.QUOTA_EXCEEDED &&
+                                !failedPrompt.isNullOrBlank()
+                            ) {
+                                val fallback = AiEngine.individualEngines
+                                    .firstOrNull {
+                                        it != engine && securePreferences.hasKeyForEngine(it)
+                                    }
+                                if (fallback != null) {
+                                    _quotaFailoverPrompt.value = QuotaFailoverPrompt(
+                                        failedMessage = MessageEntity(
+                                            id = errorId,
+                                            conversationId = conversationId,
+                                            role = ChatRepository.ROLE_ERROR,
+                                            content = event.message,
+                                            errorType = event.type.name,
+                                            failedPrompt = failedPrompt,
+                                            failedImagePath = failedImagePath,
+                                            engine = engine.id,
+                                            timestamp = System.currentTimeMillis()
+                                        ),
+                                        fallbackEngine = fallback
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
+                    repository.deleteMessage(placeholderId)
+                } else {
+                    repository.updateModelMessage(
+                        messageId = placeholderId,
+                        content = buffer.toString(),
+                        isStreaming = false
+                    )
+                }
+                _lastErrorType.value = ChatErrorType.API_ERROR
+                repository.insertErrorMessage(
+                    conversationId = conversationId,
+                    errorText = "انقطع الرد قبل اكتماله: ${e.localizedMessage ?: "خطأ غير متوقع"}",
+                    errorType = ChatErrorType.API_ERROR,
+                    failedPrompt = failedPrompt,
+                    failedImagePath = failedImagePath,
+                    engine = engine
+                )
             } finally {
-                slowWaitingJob?.cancel()
-                _isStreaming.value = false
-                _hasReceivedFirstToken.value = false
-                _isSlowWaiting.value = false
-                if (buffer.isNotEmpty()) {
+                if (generation == streamGeneration) {
+                    slowWaitingJob?.cancel()
+                    _isStreaming.value = false
+                    _hasReceivedFirstToken.value = false
+                    _isSlowWaiting.value = false
+                }
+                if (buffer.isNotEmpty() && !buffer.toString().trim().equals("null", ignoreCase = true)) {
                     repository.updateModelMessage(
                         messageId = placeholderId,
                         content = buffer.toString(),
@@ -745,10 +960,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun retryErrorMessage(errorMessage: MessageEntity) {
+    fun retryErrorMessage(errorMessage: MessageEntity, withEngine: AiEngine? = null) {
         if (_isStreaming.value) return
         val convId = errorMessage.conversationId
-        val targetEngine = errorMessage.engine?.let { AiEngine.fromId(it) } ?: selectedEngine.value
+        val targetEngine = withEngine ?: errorMessage.engine?.let { AiEngine.fromId(it) } ?: selectedEngine.value
         _lastErrorType.value = null
 
         viewModelScope.launch {
@@ -774,6 +989,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopStreaming() {
+        streamGeneration++
         streamJob?.cancel()
         streamJob = null
         slowWaitingJob?.cancel()
@@ -782,6 +998,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _hasReceivedFirstToken.value = false
         _isSlowWaiting.value = false
         _groupRoundInfo.value = null
+        _quotaFailoverPrompt.value = null
     }
 
     suspend fun testConnection(engine: AiEngine): Result<String> {
@@ -799,6 +1016,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         voiceInputManager.stopListening()
         viewModelScope.launch {
             _currentConversationId.value = null
+            _nextStep.value = null
             _composerText.value = ""
             _pendingImagePath.value = null
             _lastErrorType.value = null

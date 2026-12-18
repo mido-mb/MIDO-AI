@@ -5,9 +5,10 @@ import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -15,6 +16,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -81,6 +84,7 @@ import com.example.R
 import com.example.data.model.AiEngine
 import com.example.data.model.CharacterExpression
 import com.example.ui.theme.LocalMidoPalette
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
@@ -118,6 +122,8 @@ fun CharacterStage(
     onNewChat: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    activeSpeakingEngine: AiEngine = engine,
+    talkTokenSequence: Int = 0,
     isVoiceListening: Boolean = false,
     voiceRms: Float = 0f,
     tapReactionText: String? = null,
@@ -127,37 +133,35 @@ fun CharacterStage(
     val view = LocalView.current
 
     // Animated Stage Accent Color per engine (crossfades smoothly on switch)
-    val animatedStageColor by animateColorAsState(
+    val animatedStageColor = animateColorAsState(
         targetValue = engine.stageColor,
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 300),
         label = "stage_accent_color"
     )
 
-    // Random blink every 3-5s when idle
+    // Irregular blinks continue while the character is thinking or speaking.
     var isBlinking by remember { mutableStateOf(false) }
     LaunchedEffect(baseExpression, isStreamingTalking, isVoiceListening, reduceMotion) {
         isBlinking = false
-        if (!reduceMotion && !isStreamingTalking && !isVoiceListening && baseExpression == CharacterExpression.IDLE) {
+        if (!reduceMotion && baseExpression != CharacterExpression.ERROR && baseExpression != CharacterExpression.HAPPY) {
             while (true) {
-                delay(Random.nextLong(3000L, 5001L))
+                delay(Random.nextLong(2800L, 6201L))
                 isBlinking = true
-                delay(150L)
+                delay(90L)
                 isBlinking = false
             }
         }
     }
 
-    // Alternate talking/idle every 140ms while streaming tokens
-    var talkFrame by remember { mutableStateOf(true) }
-    LaunchedEffect(isStreamingTalking, reduceMotion) {
+    var talkFrame by remember { mutableStateOf(false) }
+    LaunchedEffect(isStreamingTalking, talkTokenSequence, reduceMotion) {
         if (isStreamingTalking) {
             talkFrame = true
-            if (!reduceMotion) {
-                while (true) {
-                    delay(140L)
-                    talkFrame = !talkFrame
-                }
-            }
+            if (reduceMotion) return@LaunchedEffect
+            delay(100L)
+            talkFrame = false
+        } else {
+            talkFrame = false
         }
     }
 
@@ -166,32 +170,32 @@ fun CharacterStage(
         baseExpression == CharacterExpression.HAPPY -> CharacterExpression.HAPPY
         baseExpression == CharacterExpression.ERROR -> CharacterExpression.ERROR
         baseExpression == CharacterExpression.WAITING -> CharacterExpression.WAITING
+        isBlinking -> CharacterExpression.BLINK
         isVoiceListening -> CharacterExpression.THINKING
         baseExpression == CharacterExpression.THINKING -> CharacterExpression.THINKING
         isStreamingTalking -> if (talkFrame) CharacterExpression.TALKING else CharacterExpression.IDLE
-        isBlinking -> CharacterExpression.BLINK
         else -> baseExpression
     }
 
-    // Single infinite breathing animation (1.00 - 1.02, 2.4s loop), honors reduce-motion
-    val breathingScale = if (reduceMotion) {
-        1.0f
-    } else {
-        val infiniteTransition = rememberInfiniteTransition(label = "breathing")
-        val scale by infiniteTransition.animateFloat(
-            initialValue = 1.00f,
-            targetValue = 1.02f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "breathing_scale"
-        )
-        scale
+    val breathScaleX = remember { Animatable(1f) }
+    val breathScaleY = remember { Animatable(1f) }
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) {
+            breathScaleX.snapTo(1f)
+            breathScaleY.snapTo(1f)
+        } else {
+            while (true) {
+                launch { breathScaleX.animateTo(1.008f, tween(2800, easing = FastOutSlowInEasing)) }
+                breathScaleY.animateTo(1.015f, tween(2800, easing = FastOutSlowInEasing))
+                delay(650L)
+                launch { breathScaleX.animateTo(1f, tween(3200, easing = FastOutSlowInEasing)) }
+                breathScaleY.animateTo(1f, tween(3200, easing = FastOutSlowInEasing))
+                delay(850L)
+            }
+        }
     }
 
-    // Tap Reaction bounce animation (cheap transform scale 1.0 -> 1.08 and -6dp bounce)
-    val tapBounceScale by androidx.compose.animation.core.animateFloatAsState(
+    val tapBounceScale = androidx.compose.animation.core.animateFloatAsState(
         targetValue = if ((tapReactionText != null || shareGreetingText != null) && !reduceMotion) 1.07f else 1.0f,
         animationSpec = androidx.compose.animation.core.spring(
             dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
@@ -200,10 +204,8 @@ fun CharacterStage(
         label = "tap_bounce_scale"
     )
 
-    // Voice listening pulse animation
     val voiceListeningPulse = if (isVoiceListening && !reduceMotion) {
-        val infiniteVoice = rememberInfiniteTransition(label = "voice_listening_pulse")
-        val pulse by infiniteVoice.animateFloat(
+        rememberInfiniteTransition(label = "voice_listening_pulse").animateFloat(
             initialValue = 0.95f,
             targetValue = 1.15f,
             animationSpec = infiniteRepeatable(
@@ -212,26 +214,22 @@ fun CharacterStage(
             ),
             label = "voice_pulse"
         )
-        pulse
     } else {
-        1.0f
+        remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
     }
 
-    // Gentle launch wave animation (gentle tilt / bob for launch greeting)
-    val launchWaveRotation = if (reduceMotion || !showLaunchGreeting) {
-        0f
-    } else {
-        val infiniteWave = rememberInfiniteTransition(label = "launch_wave")
-        val rot by infiniteWave.animateFloat(
-            initialValue = -3.5f,
-            targetValue = 3.5f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 400, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "wave_rot"
-        )
-        rot
+    val launchWaveRotation = remember { Animatable(0f) }
+    LaunchedEffect(showLaunchGreeting, reduceMotion) {
+        if (!showLaunchGreeting || reduceMotion) {
+            launchWaveRotation.snapTo(0f)
+        } else {
+            repeat(2) {
+                launchWaveRotation.animateTo(3.5f, tween(260, easing = FastOutSlowInEasing))
+                launchWaveRotation.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+                launchWaveRotation.animateTo(-3.5f, tween(260, easing = FastOutSlowInEasing))
+                launchWaveRotation.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+            }
+        }
     }
 
     val characterDescription = stringResource(R.string.cd_character_stage)
@@ -248,14 +246,16 @@ fun CharacterStage(
             .fillMaxWidth()
             .height(stageHeight)
             .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        animatedStageColor,
-                        animatedStageColor.copy(alpha = 0.88f)
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            animatedStageColor.value,
+                            animatedStageColor.value.copy(alpha = 0.88f)
+                        )
                     )
                 )
-            )
+            }
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         // Stitch radial glow, subtle sparkles, and voice acoustic ripples
@@ -277,7 +277,7 @@ fun CharacterStage(
 
             // Voice input acoustic rings when listening
             if (isVoiceListening) {
-                val baseRadius = size.width * 0.35f * voiceListeningPulse
+                val baseRadius = size.width * 0.35f * voiceListeningPulse.value
                 val rmsBonus = (voiceRms.coerceIn(0f, 10f) * 6f)
                 drawCircle(
                     color = Color.White.copy(alpha = 0.20f),
@@ -304,12 +304,12 @@ fun CharacterStage(
             }
         }
 
-        // Character Portrait large and centered
+        // Character portrait stays anchored to the bottom of the stage.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxHeight()
-                .padding(top = 18.dp, bottom = 10.dp)
+                .padding(top = 18.dp)
                 .aspectRatio(1f)
                 .testTag("character_stage_tap_area")
                 .semantics {
@@ -325,9 +325,83 @@ fun CharacterStage(
                 },
             contentAlignment = Alignment.BottomCenter
         ) {
-            Crossfade(
+            if (engine == AiEngine.GROUP) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .padding(top = 30.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    AiEngine.individualEngines.forEach { stageEngine ->
+                        val stageExpression = if (stageEngine == activeSpeakingEngine) {
+                            displayedExpression
+                        } else {
+                            CharacterExpression.IDLE
+                        }
+                        AnimatedContent(
+                            targetState = Pair(stageEngine, stageExpression),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            transitionSpec = {
+                                val duration = when {
+                                    reduceMotion -> 0
+                                    initialState.first != targetState.first -> 300
+                                    initialState.second in setOf(
+                                        CharacterExpression.BLINK,
+                                        CharacterExpression.TALKING,
+                                        CharacterExpression.IDLE
+                                    ) || targetState.second in setOf(
+                                        CharacterExpression.BLINK,
+                                        CharacterExpression.TALKING,
+                                        CharacterExpression.IDLE
+                                    ) -> 0
+                                    else -> 140
+                                }
+                                fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))
+                            },
+                            label = "group_character_asset"
+                        ) { (stageEngine, expression) ->
+                            Image(
+                                painter = painterResource(id = engineExpressionDrawable(stageEngine, expression)),
+                                contentDescription = "${stageEngine.displayName} character",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val active = stageEngine == activeSpeakingEngine
+                                        val focusScale = if (active && isStreamingTalking) 1.08f else 1f
+                                        scaleX = breathScaleX.value * tapBounceScale.value * focusScale
+                                        scaleY = breathScaleY.value * tapBounceScale.value * focusScale
+                                        translationY = if (active && isStreamingTalking) -12.dp.toPx() else 0f
+                                        alpha = if (active) 1f else 0.72f
+                                        rotationZ = launchWaveRotation.value
+                                        transformOrigin = TransformOrigin(0.5f, 1f)
+                                    }
+                            )
+                        }
+                    }
+                }
+            } else {
+            AnimatedContent(
                 targetState = Pair(engine, displayedExpression),
-                animationSpec = tween(durationMillis = if (reduceMotion) 0 else 180),
+                transitionSpec = {
+                    val duration = when {
+                        reduceMotion -> 0
+                        initialState.first != targetState.first -> 300
+                        initialState.second in setOf(
+                            CharacterExpression.BLINK,
+                            CharacterExpression.TALKING,
+                            CharacterExpression.IDLE
+                        ) || targetState.second in setOf(
+                            CharacterExpression.BLINK,
+                            CharacterExpression.TALKING,
+                            CharacterExpression.IDLE
+                        ) -> 0
+                        else -> 140
+                    }
+                    fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))
+                },
                 label = "character_asset_crossfade"
             ) { (eng, expr) ->
                 Image(
@@ -337,12 +411,13 @@ fun CharacterStage(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = breathingScale * tapBounceScale
-                            scaleY = breathingScale * tapBounceScale
-                            rotationZ = launchWaveRotation
-                            transformOrigin = TransformOrigin(0.5f, 0.85f)
+                            scaleX = breathScaleX.value * tapBounceScale.value
+                            scaleY = breathScaleY.value * tapBounceScale.value
+                            rotationZ = launchWaveRotation.value
+                            transformOrigin = TransformOrigin(0.5f, 1f)
                         }
                 )
+            }
             }
 
             // Speech bubble for Launch moment, Tap Reaction, or Shared item
@@ -398,8 +473,8 @@ fun CharacterStage(
                                 .clip(CircleShape)
                                 .background(Color(0xFFFF3B30))
                                 .graphicsLayer {
-                                    scaleX = voiceListeningPulse
-                                    scaleY = voiceListeningPulse
+                                    scaleX = voiceListeningPulse.value
+                                    scaleY = voiceListeningPulse.value
                                 }
                         )
                         Text(

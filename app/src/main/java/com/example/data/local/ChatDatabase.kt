@@ -7,10 +7,12 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.migration.Migration
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "conversations")
@@ -163,4 +165,43 @@ interface ChatDao {
 )
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!hasColumn(db, "conversations", "engine")) {
+                    db.execSQL("ALTER TABLE conversations ADD COLUMN engine TEXT NOT NULL DEFAULT 'gemini'")
+                }
+                if (!hasColumn(db, "conversations", "nextStep")) {
+                    db.execSQL("ALTER TABLE conversations ADD COLUMN nextStep TEXT DEFAULT NULL")
+                }
+                if (!hasColumn(db, "messages", "engine")) {
+                    db.execSQL("ALTER TABLE messages ADD COLUMN engine TEXT")
+                }
+                if (!hasColumn(db, "messages", "isStreaming")) {
+                    db.execSQL("ALTER TABLE messages ADD COLUMN isStreaming INTEGER NOT NULL DEFAULT 0")
+                }
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS memories (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        note TEXT NOT NULL,
+                        timestamp INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+    }
+}
+
+private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
+    db.query("PRAGMA table_info(`$table`)").use { cursor ->
+        val nameIndex = cursor.getColumnIndexOrThrow("name")
+        while (cursor.moveToNext()) {
+            if (cursor.getString(nameIndex) == column) return true
+        }
+    }
+    return false
 }
