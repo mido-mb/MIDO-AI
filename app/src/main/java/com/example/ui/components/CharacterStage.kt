@@ -126,11 +126,9 @@ fun CharacterStage(
     val stageColor = engine.stageColor
 
     val isBlinking = remember { mutableStateOf(false) }
-    val gazeRight = remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(Random.nextLong(3600L, 7201L))
-            gazeRight.value = !gazeRight.value
             isBlinking.value = true
             delay(Random.nextLong(70L, 121L))
             isBlinking.value = false
@@ -270,7 +268,6 @@ fun CharacterStage(
                             !shareGreetingText.isNullOrBlank())
                     val eyesDrawable = when {
                         active && isBlinking.value -> R.drawable.char_eyes_blink
-                        active && gazeRight.value -> R.drawable.char_eyes_gaze_right
                         else -> R.drawable.char_eyes_front
                     }
                     val mouthDrawable = when {
