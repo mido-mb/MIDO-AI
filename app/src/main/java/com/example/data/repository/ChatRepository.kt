@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.example.data.local.ChatDao
 import com.example.data.local.ConversationEntity
 import com.example.data.local.ConversationSummary
@@ -18,6 +19,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -230,14 +233,86 @@ class ChatRepository(
         }.getOrNull()
     }
 
+    suspend fun savePickedAttachmentToAppStorage(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val displayName = context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+                } else {
+                    null
+                }
+            }.orEmpty()
+            val extension = displayName.substringAfterLast('.', "").lowercase()
+            if (extension !in setOf("pdf", "txt", "md", "csv", "json")) {
+                throw IOException("نوع الملف غير مدعوم.")
+            }
+
+            val directory = File(context.filesDir, "chat_attachments").apply { mkdirs() }
+            val safeName = displayName
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .take(80)
+            val file = File(directory, "${UUID.randomUUID()}_$safeName")
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(file).use { output ->
+                        val buffer = ByteArray(8 * 1024)
+                        var totalBytes = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            totalBytes += read
+                            if (totalBytes > MAX_ATTACHMENT_BYTES) {
+                                throw IOException("حجم الملف يتجاوز الحد المسموح.")
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                } ?: throw IOException("تعذر قراءة الملف.")
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
+            file.absolutePath
+        }.getOrNull()
+    }
+
+    suspend fun readPickedText(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var totalBytes = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    totalBytes += read
+                    if (totalBytes > MAX_TEXT_ATTACHMENT_BYTES) {
+                        throw IOException("الملف النصي يتجاوز الحد المسموح.")
+                    }
+                    output.write(buffer, 0, read)
+                }
+                output.toByteArray().toString(Charsets.UTF_8)
+            } ?: throw IOException("تعذر قراءة الملف النصي.")
+        }.getOrNull()
+    }
+
     suspend fun clearAllData() = withContext(Dispatchers.IO) {
         chatDao.deleteAllConversations()
         chatDao.deleteAllMemories()
         File(context.filesDir, "chat_images").deleteRecursively()
+        File(context.filesDir, "chat_attachments").deleteRecursively()
         securePreferences.clearAll()
     }
 
     companion object {
+        private const val MAX_ATTACHMENT_BYTES = 10L * 1024 * 1024
+        private const val MAX_TEXT_ATTACHMENT_BYTES = 64 * 1024
         const val ROLE_USER = "user"
         const val ROLE_MODEL = "model"
         const val ROLE_ERROR = "error"

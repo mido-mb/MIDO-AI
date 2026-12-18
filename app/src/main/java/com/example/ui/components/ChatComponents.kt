@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Groups
@@ -186,6 +188,7 @@ fun GroupChatControlPanel(
     isStreaming: Boolean,
     onStopRound: () -> Unit,
     onRequestSummary: () -> Unit,
+    onAskEngineDirectly: (AiEngine) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalMidoPalette.current
@@ -241,6 +244,31 @@ fun GroupChatControlPanel(
                             tint = palette.textSecondary,
                             modifier = Modifier.size(15.dp)
                         )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AiEngine.individualEngines.forEach { engine ->
+                        OutlinedButton(
+                            onClick = { onAskEngineDirectly(engine) },
+                            enabled = !isStreaming,
+                            border = BorderStroke(1.dp, engine.stageColor.copy(alpha = 0.6f)),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 32.dp)
+                        ) {
+                            Text(
+                                text = "اسأل ${engine.displayName}",
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
@@ -374,15 +402,24 @@ private fun UserMessageBubble(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (!message.imagePath.isNullOrBlank()) {
-                    AsyncImage(
-                        model = File(message.imagePath),
-                        contentDescription = "صورة مرفقة",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 200.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
+                    val attachment = File(message.imagePath)
+                    if (attachment.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp")) {
+                        AsyncImage(
+                            model = attachment,
+                            contentDescription = "صورة مرفقة",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    } else {
+                        Text(
+                            text = "📎 ${attachment.extension.uppercase()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NavyText
+                        )
+                    }
                 }
                 if (message.content.isNotBlank()) {
                     Text(
@@ -870,9 +907,12 @@ fun ChatComposer(
     text: String,
     pendingImagePath: String?,
     isStreaming: Boolean,
+    isVoiceListening: Boolean = false,
     reduceMotion: Boolean,
     onTextChanged: (String) -> Unit,
     onPickImage: () -> Unit,
+    onPickFile: () -> Unit = {},
+    onToggleVoiceInput: () -> Unit = {},
     onRemoveImage: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -908,17 +948,34 @@ fun ChatComposer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AsyncImage(
-                        model = File(pendingImagePath),
-                        contentDescription = "معاينة الصورة المرفقة",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, palette.outlineSecondary, RoundedCornerShape(12.dp))
-                    )
+                    val attachment = File(pendingImagePath)
+                    if (attachment.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp")) {
+                        AsyncImage(
+                            model = attachment,
+                            contentDescription = "معاينة الصورة المرفقة",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, palette.outlineSecondary, RoundedCornerShape(12.dp))
+                        )
+                    } else {
+                        Surface(
+                            color = palette.surface2,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = attachment.extension.uppercase(),
+                                    color = BrandBlue,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = "صورة مرفقة",
+                        text = attachment.name,
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                         modifier = Modifier.weight(1f)
@@ -937,6 +994,19 @@ fun ChatComposer(
                 }
             }
 
+            IconButton(
+                onClick = onToggleVoiceInput,
+                enabled = !isStreaming,
+                modifier = Modifier.testTag("voice_input_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Mic,
+                    contentDescription = if (isVoiceListening) "إيقاف الاستماع" else "إدخال صوتي",
+                    tint = if (isVoiceListening) MaterialTheme.colorScheme.error else BrandBlue,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -951,6 +1021,19 @@ fun ChatComposer(
                     Icon(
                         imageVector = Icons.Outlined.Image,
                         contentDescription = stringResource(R.string.cd_attach_image),
+                        tint = if (isStreaming) palette.textSecondary.copy(alpha = 0.4f) else BrandBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onPickFile,
+                    enabled = !isStreaming,
+                    modifier = Modifier.testTag("attach_file_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = "إرفاق ملف أو PDF",
                         tint = if (isStreaming) palette.textSecondary.copy(alpha = 0.4f) else BrandBlue,
                         modifier = Modifier.size(22.dp)
                     )

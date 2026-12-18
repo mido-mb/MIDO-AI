@@ -3,8 +3,11 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.KeyCipher
+import com.example.data.local.MessageEntity
 import com.example.data.local.SecurePreferences
 import com.example.data.model.AiEngine
+import com.example.data.remote.GeminiStreamingClient
+import com.example.data.remote.OpenAiCompatibleStreamingClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -76,5 +79,96 @@ class ExampleRobolectricTest {
         assertFalse(prefs.hasKeyForEngine(AiEngine.GEMINI))
         assertNull(prefs.getApiKey(AiEngine.GEMINI))
         assertTrue(prefs.hasKeyForEngine(AiEngine.GROQ))
+    }
+
+    @Test
+    fun `retired saved models migrate to live defaults`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = context.getSharedPreferences("mido_settings_prefs", Context.MODE_PRIVATE)
+        settings.edit()
+            .clear()
+            .putString("model_gemini", "gemini-2.5-flash")
+            .putString("model_groq", "llama-3.3-70b-versatile")
+            .putString("model_openrouter", "meta-llama/llama-3.3-70b-instruct:free")
+            .commit()
+        val fakeCipher = object : KeyCipher {
+            override fun encrypt(plainText: String): String = plainText
+            override fun decrypt(cipherText: String): String = cipherText
+            override fun deleteKey() {}
+        }
+
+        val prefs = SecurePreferences(context, fakeCipher)
+
+        assertEquals("gemini-3.5-flash-lite", prefs.getModelForEngine(AiEngine.GEMINI))
+        assertEquals("openai/gpt-oss-120b", prefs.getModelForEngine(AiEngine.GROQ))
+        assertEquals("openrouter/free", prefs.getModelForEngine(AiEngine.OPENROUTER))
+        assertEquals(
+            "openrouter/free",
+            settings.getString("model_openrouter", null)
+        )
+    }
+
+    @Test
+    fun `gemini merges consecutive roles and labels other group engines`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val history = listOf(
+            MessageEntity(
+                conversationId = 1,
+                role = "user",
+                content = "Question",
+                engine = AiEngine.GROUP.id
+            ),
+            MessageEntity(
+                conversationId = 1,
+                role = "model",
+                content = "Groq response",
+                engine = AiEngine.GROQ.id
+            ),
+            MessageEntity(
+                conversationId = 1,
+                role = "model",
+                content = "OpenRouter response",
+                engine = AiEngine.OPENROUTER.id
+            ),
+            MessageEntity(
+                conversationId = 1,
+                role = "model",
+                content = "Gemini response",
+                engine = AiEngine.GEMINI.id
+            )
+        )
+
+        val request = GeminiStreamingClient(context).buildRequestJson("system", history, 0.3f)
+        val contents = request.getJSONArray("contents")
+        assertEquals(2, contents.length())
+        assertEquals("user", contents.getJSONObject(0).getString("role"))
+        assertEquals("model", contents.getJSONObject(1).getString("role"))
+        val firstParts = contents.getJSONObject(0).getJSONArray("parts")
+        assertEquals(3, firstParts.length())
+        assertEquals("[Groq]: Groq response", firstParts.getJSONObject(1).getString("text"))
+        assertEquals("[OpenRouter]: OpenRouter response", firstParts.getJSONObject(2).getString("text"))
+        assertEquals(0.3, request.getJSONObject("generationConfig").getDouble("temperature"), 0.001)
+    }
+
+    @Test
+    fun `openai group history labels other engines and sends configured temperature`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val history = listOf(
+            MessageEntity( conversationId = 1, role = "user", content = "Question", engine = AiEngine.GROUP.id),
+            MessageEntity(conversationId = 1, role = "model", content = "Groq response", engine = AiEngine.GROQ.id),
+            MessageEntity(conversationId = 1, role = "model", content = "Gemini response", engine = AiEngine.GEMINI.id),
+            MessageEntity(conversationId = 1, role = "model", content = "OpenRouter response", engine = AiEngine.OPENROUTER.id),
+            MessageEntity(conversationId = 1, role = "model", content = "null", engine = AiEngine.GROQ.id)
+        )
+
+        val request = OpenAiCompatibleStreamingClient(context)
+            .buildRequestJson(AiEngine.GROQ.defaultModel, "system", history, 0.4f, AiEngine.GROQ)
+        val messages = request.getJSONArray("messages")
+        assertEquals(4, messages.length())
+        assertEquals("assistant", messages.getJSONObject(2).getString("role"))
+        assertEquals("user", messages.getJSONObject(3).getString("role"))
+        assertTrue(messages.getJSONObject(3).getString("content").contains("[Gemini]: Gemini response"))
+        assertFalse(messages.toString().contains("\"null\""))
+        assertEquals(0.4, request.getDouble("temperature"), 0.001)
     }
 }

@@ -5,10 +5,13 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Base64
 import com.example.data.local.MessageEntity
+import com.example.data.model.AiEngine
 import com.example.data.model.ChatErrorType
 import com.example.data.repository.ChatRepository
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -46,11 +49,12 @@ class GeminiStreamingClient(
         apiKey: String?,
         modelId: String,
         systemPrompt: String,
-        history: List<MessageEntity>
+        history: List<MessageEntity>,
+        temperature: Float = 0.7f
     ): Flow<StreamEvent> = callbackFlow {
         val cleanKey = apiKey?.trim().orEmpty()
         if (cleanKey.isEmpty()) {
-            trySend(
+            send(
                 StreamEvent.Error(
                     type = ChatErrorType.NO_KEY,
                     message = "لم يتم حفظ مفتاح Gemini API بعد. احصل على مفتاحك المجاني من Google AI Studio."
@@ -61,7 +65,7 @@ class GeminiStreamingClient(
         }
 
         if (!isNetworkAvailable()) {
-            trySend(
+            send(
                 StreamEvent.Error(
                     type = ChatErrorType.NO_NETWORK,
                     message = "لا يوجد اتصال بالإنترنت حالياً. تحقق من الشبكة ثم أعد المحاولة."
@@ -71,7 +75,11 @@ class GeminiStreamingClient(
             return@callbackFlow
         }
 
-        val payload = buildRequestJson(systemPrompt = systemPrompt, history = history)
+        val payload = buildRequestJson(
+            systemPrompt = systemPrompt,
+            history = history,
+            temperature = temperature
+        )
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse"
         val request = Request.Builder()
             .url(url)
@@ -81,27 +89,28 @@ class GeminiStreamingClient(
             .build()
 
         val call: Call = httpClient.newCall(request)
-        try {
-            val response = call.execute()
-            response.use { res ->
+        val worker = launch(Dispatchers.IO) {
+            try {
+                val response = call.execute()
+                response.use { res ->
                 if (!res.isSuccessful) {
                     val errorBody = res.body?.string().orEmpty()
                     val (errType, errMsg) = mapHttpError(res.code, errorBody)
-                    trySend(StreamEvent.Error(errType, errMsg))
+                    send(StreamEvent.Error(errType, errMsg))
                     close()
-                    return@callbackFlow
+                    return@launch
                 }
 
                 val source = res.body?.source()
                 if (source == null) {
-                    trySend(
+                    send(
                         StreamEvent.Error(
                             ChatErrorType.API_ERROR,
                             "لم يصل رد من خادم Gemini. أعد المحاولة."
                         )
                     )
                     close()
-                    return@callbackFlow
+                    return@launch
                 }
 
                 var lastReportedTokens = 0
@@ -126,10 +135,10 @@ class GeminiStreamingClient(
                             val parts = content?.optJSONArray("parts")
                             if (parts != null) {
                                 for (i in 0 until parts.length()) {
-                                    val text = parts.optJSONObject(i)?.optString("text", "").orEmpty()
-                                    if (text.isNotEmpty()) {
+                                    val text = parts.optJSONObject(i)?.stringValue("text").orEmpty()
+                                    if (text.isNotEmpty() && !text.isNullReply()) {
                                         totalCharsStreamed += text.length
-                                        trySend(StreamEvent.Delta(text))
+                                        send(StreamEvent.Delta(text))
                                     }
                                 }
                             }
@@ -139,35 +148,39 @@ class GeminiStreamingClient(
 
                 val fallbackEstimate = estimateTokens(history, totalCharsStreamed)
                 val finalTokens = if (lastReportedTokens > 0) lastReportedTokens else fallbackEstimate
-                trySend(StreamEvent.Completed(finalTokens))
+                send(StreamEvent.Completed(finalTokens))
                 close()
             }
-        } catch (e: IOException) {
-            if (!call.isCanceled()) {
-                val isNet = e is UnknownHostException || e is ConnectException || e is SocketTimeoutException
-                val type = if (isNet) ChatErrorType.NO_NETWORK else ChatErrorType.API_ERROR
-                val msg = if (isNet) {
-                    "تعذّر الوصول إلى خادم Gemini. تحقق من اتصالك بالإنترنت."
-                } else {
-                    "انقطع الاتصال أثناء استقبال الرد: ${e.localizedMessage ?: "خطأ شبكة"}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                if (!call.isCanceled()) {
+                    val isNet = e is UnknownHostException || e is ConnectException || e is SocketTimeoutException
+                    val type = if (isNet) ChatErrorType.NO_NETWORK else ChatErrorType.API_ERROR
+                    val msg = if (isNet) {
+                        "تعذّر الوصول إلى خادم Gemini. تحقق من اتصالك بالإنترنت."
+                    } else {
+                        "انقطع الاتصال أثناء استقبال الرد: ${e.localizedMessage ?: "خطأ شبكة"}"
+                    }
+                    send(StreamEvent.Error(type, msg))
                 }
-                trySend(StreamEvent.Error(type, msg))
-            }
-            close()
-        } catch (e: Exception) {
-            if (!call.isCanceled()) {
-                trySend(
-                    StreamEvent.Error(
-                        ChatErrorType.API_ERROR,
-                        "حدث خطأ غير متوقع: ${e.localizedMessage ?: "يرجى المحاولة مجدداً"}"
+            } catch (e: Exception) {
+                if (!call.isCanceled()) {
+                    send(
+                        StreamEvent.Error(
+                            ChatErrorType.API_ERROR,
+                            "حدث خطأ غير متوقع: ${e.localizedMessage ?: "يرجى المحاولة مجدداً"}"
+                        )
                     )
-                )
+                }
+            } finally {
+                close()
             }
-            close()
         }
 
         awaitClose {
             call.cancel()
+            worker.cancel()
         }
     }.flowOn(Dispatchers.IO)
 
@@ -203,20 +216,30 @@ class GeminiStreamingClient(
         }
     }
 
-    private fun buildRequestJson(
+    internal fun buildRequestJson(
         systemPrompt: String,
-        history: List<MessageEntity>
+        history: List<MessageEntity>,
+        temperature: Float = 0.7f
     ): JSONObject {
         val root = JSONObject()
 
         val systemParts = JSONArray().put(JSONObject().put("text", systemPrompt))
         root.put("system_instruction", JSONObject().put("parts", systemParts))
+        root.put(
+            "generationConfig",
+            JSONObject().put("temperature", temperature.coerceIn(0f, 2f).toDouble())
+        )
 
         val contents = JSONArray()
         for (msg in history) {
             if (msg.role != ChatRepository.ROLE_USER && msg.role != ChatRepository.ROLE_MODEL) continue
-            if (msg.content.isBlank() && msg.imagePath.isNullOrBlank()) continue
+            if ((msg.content.isBlank() || msg.content.isNullReply()) && msg.imagePath.isNullOrBlank()) continue
 
+            val role = when {
+                msg.role == ChatRepository.ROLE_USER -> "user"
+                msg.engine != AiEngine.GEMINI.id -> "user"
+                else -> "model"
+            }
             val parts = JSONArray()
             val imagePath = msg.imagePath
             if (!imagePath.isNullOrBlank()) {
@@ -229,22 +252,30 @@ class GeminiStreamingClient(
                             JSONObject().put(
                                 "inline_data",
                                 JSONObject()
-                                    .put("mime_type", "image/jpeg")
+                                    .put("mime_type", file.mimeTypeForAttachment())
                                     .put("data", b64)
                             )
                         )
                     }
                 }
             }
-            if (msg.content.isNotBlank()) {
-                parts.put(JSONObject().put("text", msg.content))
+            if (msg.content.isNotBlank() && !msg.content.isNullReply()) {
+                val text = if (msg.role == ChatRepository.ROLE_MODEL && msg.engine != AiEngine.GEMINI.id) {
+                    "[${AiEngine.fromId(msg.engine).displayName}]: ${msg.content}"
+                } else {
+                    msg.content
+                }
+                parts.put(JSONObject().put("text", text))
             }
             if (parts.length() > 0) {
-                contents.put(
-                    JSONObject()
-                        .put("role", msg.role)
-                        .put("parts", parts)
-                )
+                val previous = contents.optJSONObject(contents.length() - 1)
+                if (previous?.optString("role") == role) {
+                    val previousParts = previous.optJSONArray("parts") ?: JSONArray()
+                    for (i in 0 until parts.length()) previousParts.put(parts.get(i))
+                    previous.put("parts", previousParts)
+                } else {
+                    contents.put(JSONObject().put("role", role).put("parts", parts))
+                }
             }
         }
         root.put("contents", contents)
@@ -289,5 +320,17 @@ class GeminiStreamingClient(
         val network = cm.activeNetwork ?: return false
         val capabilities = cm.getNetworkCapabilities(network) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun JSONObject.stringValue(key: String): String? =
+        if (isNull(key)) null else opt(key) as? String
+
+    private fun String.isNullReply(): Boolean = trim().equals("null", ignoreCase = true)
+
+    private fun File.mimeTypeForAttachment(): String = when (extension.lowercase()) {
+        "pdf" -> "application/pdf"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        else -> "image/jpeg"
     }
 }

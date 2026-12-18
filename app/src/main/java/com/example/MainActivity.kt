@@ -16,6 +16,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.ChatViewModel
 import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.MidoTheme
@@ -23,6 +24,7 @@ import com.example.ui.theme.MidoTheme
 private const val ROUTE_ONBOARDING = "onboarding"
 private const val ROUTE_CHAT = "chat"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_MEMORY = "memory"
 
 class MainActivity : ComponentActivity() {
     private var viewModelRef: ChatViewModel? = null
@@ -61,6 +63,11 @@ class MainActivity : ComponentActivity() {
                     composable(ROUTE_CHAT) {
                         ChatScreen(
                             viewModel = chatViewModel,
+                            onNavigateToMemory = {
+                                navController.navigate(ROUTE_MEMORY) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onNavigateToSettings = {
                                 navController.navigate(ROUTE_SETTINGS) {
                                     launchSingleTop = true
@@ -70,6 +77,12 @@ class MainActivity : ComponentActivity() {
                     }
                     composable(ROUTE_SETTINGS) {
                         SettingsScreen(
+                            viewModel = chatViewModel,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                    composable(ROUTE_MEMORY) {
+                        MemoryScreen(
                             viewModel = chatViewModel,
                             onBack = { navController.popBackStack() }
                         )

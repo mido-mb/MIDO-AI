@@ -157,6 +157,10 @@ class SecurePreferences(
     )
     val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
 
+    init {
+        migrateRetiredDefaultModels()
+    }
+
     fun setOnboardingCompleted(completed: Boolean) {
         _hasCompletedOnboarding.value = completed
         settingsPrefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
@@ -328,6 +332,30 @@ class SecurePreferences(
     private fun currentDateStamp(): String {
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         return formatter.format(Date())
+    }
+
+    private fun migrateRetiredDefaultModels() {
+        val replacements = listOf(
+            Triple(KEY_GEMINI_MODEL, "gemini-2.5-flash", AiEngine.GEMINI.defaultModel),
+            Triple(KEY_GROQ_MODEL, "llama-3.3-70b-versatile", AiEngine.GROQ.defaultModel),
+            Triple(
+                KEY_OPENROUTER_MODEL,
+                "meta-llama/llama-3.3-70b-instruct:free",
+                AiEngine.OPENROUTER.defaultModel
+            )
+        )
+        val editor = settingsPrefs.edit()
+        replacements.forEach { (key, retiredModel, replacement) ->
+            if (settingsPrefs.getString(key, null) == retiredModel) {
+                editor.putString(key, replacement)
+                when (key) {
+                    KEY_GEMINI_MODEL -> _geminiModel.value = replacement
+                    KEY_GROQ_MODEL -> _groqModel.value = replacement
+                    KEY_OPENROUTER_MODEL -> _openRouterModel.value = replacement
+                }
+            }
+        }
+        editor.apply()
     }
 
     companion object {

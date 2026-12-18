@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,21 +45,29 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.local.ConversationSummary
 import com.example.ui.ChatViewModel
@@ -65,6 +77,7 @@ import com.example.ui.components.ChatMessageItem
 import com.example.ui.components.ConversationRow
 import com.example.ui.components.EmptyChatState
 import com.example.ui.components.EngineSwitcherStrip
+import com.example.ui.components.GroupChatControlPanel
 import com.example.ui.components.rememberReduceMotion
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.LocalMidoPalette
@@ -77,6 +90,7 @@ import java.util.Locale
 @Composable
 fun ChatScreen(
     viewModel: ChatViewModel,
+    onNavigateToMemory: () -> Unit,
     onNavigateToSettings: () -> Unit
 ) {
     val palette = LocalMidoPalette.current
@@ -92,6 +106,7 @@ fun ChatScreen(
     val activeMode by viewModel.activeMode.collectAsStateWithLifecycle()
     val composerText by viewModel.composerText.collectAsStateWithLifecycle()
     val pendingImagePath by viewModel.pendingImagePath.collectAsStateWithLifecycle()
+    val attachmentError by viewModel.attachmentError.collectAsStateWithLifecycle()
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
     val hasFirstToken by viewModel.hasReceivedFirstToken.collectAsStateWithLifecycle()
     val isSlowWaiting by viewModel.isSlowWaiting.collectAsStateWithLifecycle()
@@ -99,6 +114,18 @@ fun ChatScreen(
     val isTapHappy by viewModel.isTapHappy.collectAsStateWithLifecycle()
     val showLaunchGreeting by viewModel.showLaunchGreeting.collectAsStateWithLifecycle()
     val isVoiceListening by viewModel.isVoiceListening.collectAsStateWithLifecycle()
+    val voiceRms by viewModel.voiceRms.collectAsStateWithLifecycle()
+    val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
+    val groupRoundInfo by viewModel.groupRoundInfo.collectAsStateWithLifecycle()
+    val activeSpeakingEngine by viewModel.activeSpeakingEngine.collectAsStateWithLifecycle()
+    val talkTokenSequence by viewModel.talkTokenSequence.collectAsStateWithLifecycle()
+    val nextStep by viewModel.nextStep.collectAsStateWithLifecycle()
+    val tapReactionText by viewModel.tapReactionText.collectAsStateWithLifecycle()
+    val shareGreetingText by viewModel.shareGreetingText.collectAsStateWithLifecycle()
+    val quotaFailoverPrompt by viewModel.quotaFailoverPrompt.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var showNextStepDialog by remember { mutableStateOf(false) }
+    var nextStepInput by remember(nextStep) { mutableStateOf(nextStep.orEmpty()) }
     val hasApiKey = viewModel.securePreferences.hasKeyForEngine(selectedEngine)
 
     val baseExpression = viewModel.currentExpression(
@@ -117,8 +144,34 @@ fun ChatScreen(
             viewModel.attachImage(uri)
         }
     }
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.attachFile(uri)
+    }
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.toggleVoiceInput()
+        } else {
+            Toast.makeText(context, "يلزم إذن الميكروفون للإدخال الصوتي.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val listState = rememberLazyListState()
+    LaunchedEffect(attachmentError) {
+        attachmentError?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            viewModel.clearAttachmentError()
+        }
+    }
+    LaunchedEffect(voiceError) {
+        voiceError?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            viewModel.clearVoiceError()
+        }
+    }
     LaunchedEffect(messages.size, messages.lastOrNull()?.content?.length) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
@@ -157,6 +210,18 @@ fun ChatScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            onNavigateToMemory()
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("الذاكرة")
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Button(
                         onClick = {
@@ -269,11 +334,17 @@ fun ChatScreen(
                     showNewChatAction = messages.isNotEmpty(),
                     showLaunchGreeting = showLaunchGreeting,
                     launchGreetingText = viewModel.launchGreetingText,
+                    activeSpeakingEngine = activeSpeakingEngine,
+                    talkTokenSequence = talkTokenSequence,
                     reduceMotion = reduceMotion,
                     onCharacterTap = { viewModel.onCharacterTapped() },
                     onOpenHistory = { scope.launch { drawerState.open() } },
                     onNewChat = { viewModel.startNewChat() },
-                    onOpenSettings = onNavigateToSettings
+                    onOpenSettings = onNavigateToSettings,
+                    tapReactionText = tapReactionText,
+                    shareGreetingText = shareGreetingText,
+                    isVoiceListening = isVoiceListening,
+                    voiceRms = voiceRms
                 )
 
                 // Lower Half: Chat Sheet overlapping stage bottom by 16dp
@@ -300,6 +371,15 @@ fun ChatScreen(
                             EngineSwitcherStrip(
                                 selectedEngine = selectedEngine,
                                 onEngineSelected = { viewModel.onEngineSelected(it) }
+                            )
+                        }
+                        if (selectedEngine == com.example.data.model.AiEngine.GROUP) {
+                            GroupChatControlPanel(
+                                roundInfo = groupRoundInfo,
+                                isStreaming = isStreaming,
+                                onStopRound = { viewModel.stopStreaming() },
+                                onRequestSummary = { viewModel.requestGroupSummary() },
+                                onAskEngineDirectly = { viewModel.askEngineDirectly(it) }
                             )
                         }
 
@@ -346,7 +426,9 @@ fun ChatScreen(
                                         ChatMessageItem(
                                             message = msg,
                                             reduceMotion = reduceMotion,
+                                            isGroupChat = selectedEngine == com.example.data.model.AiEngine.GROUP,
                                             onRetry = { viewModel.retryErrorMessage(it) },
+                                            onAskEngineDirectly = { viewModel.askEngineDirectly(it) },
                                             onOpenSettings = onNavigateToSettings
                                         )
                                     }
@@ -361,23 +443,106 @@ fun ChatScreen(
                                 .widthIn(max = 680.dp)
                                 .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp)
                         ) {
-                            ChatComposer(
-                                text = composerText,
-                                pendingImagePath = pendingImagePath,
-                                isStreaming = isStreaming,
-                                reduceMotion = reduceMotion,
-                                onTextChanged = { viewModel.onComposerTextChanged(it) },
-                                onPickImage = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                onRemoveImage = { viewModel.removePendingImage() },
-                                onSend = { viewModel.sendMessage() },
-                                onStop = { viewModel.stopStreaming() }
-                            )
+                            Column {
+                                TextButton(
+                                    onClick = {
+                                        nextStepInput = nextStep.orEmpty()
+                                        showNextStepDialog = true
+                                    },
+                                    enabled = currentConversationId != null && !isStreaming
+                                ) {
+                                    Text(if (nextStep.isNullOrBlank()) "تثبيت الخطوة التالية" else "الخطوة التالية: $nextStep")
+                                }
+                                ChatComposer(
+                                    text = composerText,
+                                    pendingImagePath = pendingImagePath,
+                                    isStreaming = isStreaming,
+                                    isVoiceListening = isVoiceListening,
+                                    reduceMotion = reduceMotion,
+                                    onTextChanged = { viewModel.onComposerTextChanged(it) },
+                                    onPickImage = {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onPickFile = {
+                                        documentPickerLauncher.launch(
+                                            arrayOf(
+                                                "application/pdf",
+                                                "text/plain",
+                                                "text/markdown",
+                                                "text/csv",
+                                                "application/json",
+                                                "image/*"
+                                            )
+                                        )
+                                    },
+                                    onToggleVoiceInput = {
+                                        if (isVoiceListening) {
+                                            viewModel.toggleVoiceInput()
+                                        } else if (
+                                            ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            viewModel.toggleVoiceInput()
+                                        } else {
+                                            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    },
+                                    onRemoveImage = { viewModel.removePendingImage() },
+                                    onSend = { viewModel.sendMessage() },
+                                    onStop = { viewModel.stopStreaming() }
+                                )
+                            }
                         }
                     }
+                }
+
+                quotaFailoverPrompt?.let { request ->
+                    AlertDialog(
+                        onDismissRequest = { viewModel.resolveQuotaFailover(approved = false) },
+                        title = { Text("تم بلوغ حد الاستخدام") },
+                        text = {
+                            Text("هل تريد إعادة المحاولة باستخدام ${request.fallbackEngine.displayName}؟ لن يتم التبديل دون موافقتك.")
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { viewModel.resolveQuotaFailover(approved = true) }) {
+                                Text("إعادة المحاولة")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { viewModel.resolveQuotaFailover(approved = false) }) {
+                                Text("إلغاء")
+                            }
+                        }
+                    )
+                }
+
+                if (showNextStepDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showNextStepDialog = false },
+                        title = { Text("الخطوة التالية") },
+                        text = {
+                            OutlinedTextField(
+                                value = nextStepInput,
+                                onValueChange = { nextStepInput = it },
+                                label = { Text("اكتب ما تريد أن نتابعه لاحقاً") }
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    viewModel.setNextStep(nextStepInput)
+                                    showNextStepDialog = false
+                                }
+                            ) { Text("تثبيت") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showNextStepDialog = false }) { Text("إلغاء") }
+                        }
+                    )
                 }
             }
         }
