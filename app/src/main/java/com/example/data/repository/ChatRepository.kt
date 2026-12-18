@@ -16,6 +16,7 @@ import com.example.data.model.ChatErrorType
 import com.example.data.model.ChatMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -188,20 +189,77 @@ class ChatRepository(
         chatDao.updateConversationTitle(conversationId, title, System.currentTimeMillis())
     }
 
+    /**
+     * The whole chat history as one plain-text file: every conversation with its
+     * messages in order, then the saved memories.
+     *
+     * This used to write only the memories under a header that claimed the
+     * conversations had been exported, which is exactly the kind of control this app
+     * isn't allowed to have. Attachments aren't embedded — a text file can't carry
+     * them, and the on-device path would mean nothing to whoever receives the file —
+     * so a message that had one says so instead. API keys are never part of this.
+     */
     suspend fun exportConversationsAsText(): String = withContext(Dispatchers.IO) {
         val sb = StringBuilder()
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-        sb.append("=== تصدير محادثات MIDO AI ===\n")
-        sb.append("تاريخ التصدير: ${fmt.format(Date())}\n\n")
-
+        // The DAO only exposes conversations as a flow; its first emission is the
+        // current list, newest first.
+        val conversations = chatDao.observeAllConversations().first()
         val mems = chatDao.getMemoriesOnce()
-        if (mems.isNotEmpty()) {
-            sb.append("--- الذاكرة المحفوظة ---\n")
-            mems.forEach { m -> sb.append("• ${m.note}\n") }
-            sb.append("\n")
+
+        sb.append("=== تصدير محادثات MIDO AI ===\n")
+        sb.append("تاريخ التصدير: ${fmt.format(Date())}\n")
+        sb.append("عدد المحادثات: ${conversations.size}\n")
+        sb.append("الصور والملفات المرفقة ما تدخلش في ملف نصي، والرسالة اللي كان معاها مرفق مكتوب عليها ذلك. مفاتيح API ما تدخلش في التصدير أبداً.\n\n")
+
+        if (conversations.isEmpty()) {
+            sb.append("ما كاش حتى محادثة محفوظة لتصديرها.\n\n")
         }
 
-        sb.append("تم تصدير المحادثات والذاكرة بنجاح.\n")
+        conversations.forEach { conversation ->
+            val engine = AiEngine.fromId(conversation.engine)
+            sb.append("----------------------------------------\n")
+            sb.append("المحادثة: ${conversation.title}\n")
+            sb.append("المحرك: ${engine.displayName}\n")
+            sb.append("بدأت: ${fmt.format(Date(conversation.createdAt))}\n")
+            sb.append("آخر تحديث: ${fmt.format(Date(conversation.updatedAt))}\n")
+            conversation.nextStep?.takeIf { it.isNotBlank() }?.let { nextStep ->
+                sb.append("الخطوة الجاية: $nextStep\n")
+            }
+            sb.append("\n")
+
+            val messages = chatDao.getMessagesOnce(conversation.id)
+                // A placeholder still waiting for its first token isn't history.
+                .filter { it.content.isNotBlank() || it.imagePath != null }
+            if (messages.isEmpty()) {
+                sb.append("(محادثة بلا رسائل)\n\n")
+            }
+            messages.forEach { message ->
+                val speaker = when (message.role) {
+                    ROLE_USER -> "ميدو"
+                    ROLE_ERROR -> "خطأ"
+                    else -> AiEngine.fromId(message.engine ?: conversation.engine).displayName
+                }
+                sb.append("[$speaker] ${fmt.format(Date(message.timestamp))}\n")
+                if (message.imagePath != null) {
+                    sb.append("(معاها صورة أو ملف مرفق ما يدخلش في الملف النصي)\n")
+                }
+                if (message.content.isNotBlank()) {
+                    sb.append(message.content.trim()).append("\n")
+                }
+                sb.append("\n")
+            }
+        }
+
+        sb.append("----------------------------------------\n")
+        sb.append("الذاكرة المحفوظة (${mems.size})\n\n")
+        if (mems.isEmpty()) {
+            sb.append("ما كاش ملاحظات محفوظة في الذاكرة.\n")
+        } else {
+            mems.forEach { memory ->
+                sb.append("• ${memory.note} (${fmt.format(Date(memory.timestamp))})\n")
+            }
+        }
         sb.toString()
     }
 
@@ -300,6 +358,23 @@ class ChatRepository(
                 output.toByteArray().toString(Charsets.UTF_8)
             } ?: throw IOException("تعذر قراءة الملف النصي.")
         }.getOrNull()
+    }
+
+    /**
+     * Deletes every conversation and the images and attachments that went with them,
+     * and leaves the rest alone: API keys, saved memories and settings all survive.
+     * Settings pairs this with [SecurePreferences.clearApiKeysOnly] so that starting
+     * the chats fresh never costs Mido his keys, which the single clear-everything
+     * button used to do.
+     *
+     * The caller has to drop its current conversation id first, or the next send would
+     * insert into a conversation that no longer exists.
+     */
+    suspend fun clearConversationsOnly() = withContext(Dispatchers.IO) {
+        chatDao.deleteAllConversations()
+        File(context.filesDir, "chat_images").deleteRecursively()
+        File(context.filesDir, "chat_attachments").deleteRecursively()
+        Unit
     }
 
     suspend fun clearAllData() = withContext(Dispatchers.IO) {

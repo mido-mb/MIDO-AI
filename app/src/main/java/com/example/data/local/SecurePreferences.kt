@@ -127,6 +127,19 @@ class SecurePreferences(
     )
     val languageDialect: StateFlow<LanguageDialect> = _languageDialect.asStateFlow()
 
+    /**
+     * How many discussion rounds a group message runs on its own after the
+     * independent answer round: 0 = answers only, 1 = answers plus one
+     * discussion round (the default), 2 = answers plus two. Capped at 2 so a
+     * setting can't spend Nemotron's roughly 50 free daily requests; asking for
+     * more is the explicit «كملو النقاش» button, one round per press.
+     */
+    private val _discussionRounds = MutableStateFlow(
+        settingsPrefs.getInt(KEY_DISCUSSION_ROUNDS, DEFAULT_DISCUSSION_ROUNDS)
+            .coerceIn(MIN_DISCUSSION_ROUNDS, MAX_DISCUSSION_ROUNDS)
+    )
+    val discussionRounds: StateFlow<Int> = _discussionRounds.asStateFlow()
+
     private val _geminiModel = MutableStateFlow(
         settingsPrefs.getString(KEY_GEMINI_MODEL, AiEngine.GEMINI.defaultModel) ?: AiEngine.GEMINI.defaultModel
     )
@@ -174,6 +187,18 @@ class SecurePreferences(
     private val _dailyTokens = MutableStateFlow(readTodayTokens())
     val dailyTokens: StateFlow<Int> = _dailyTokens.asStateFlow()
 
+    /**
+     * Requests this app actually sent today, per engine. Nothing is estimated and
+     * nothing is back-filled: the counter only moves when [recordEngineRequest] is
+     * called, so it starts from zero on the version that ships that call. Counts are
+     * keyed by engine id and share one date stamp, and a stale date reads as empty.
+     * OpenRouter and Nemotron are counted separately even though they share one key
+     * (and therefore one free limit), because Nemotron's own roughly 50 a day is the
+     * number worth watching.
+     */
+    private val _dailyRequests = MutableStateFlow(readTodayRequests())
+    val dailyRequests: StateFlow<Map<AiEngine, Int>> = _dailyRequests.asStateFlow()
+
     fun setSelectedEngine(engine: AiEngine) {
         _selectedEngine.value = engine
         settingsPrefs.edit().putString(KEY_SELECTED_ENGINE, engine.id).apply()
@@ -204,6 +229,12 @@ class SecurePreferences(
         settingsPrefs.edit().putString(KEY_DIALECT, dialect.name).apply()
     }
 
+    fun setDiscussionRounds(rounds: Int) {
+        val clamped = rounds.coerceIn(MIN_DISCUSSION_ROUNDS, MAX_DISCUSSION_ROUNDS)
+        _discussionRounds.value = clamped
+        settingsPrefs.edit().putInt(KEY_DISCUSSION_ROUNDS, clamped).apply()
+    }
+
     fun setModelForEngine(engine: AiEngine, modelId: String) {
         when (engine) {
             AiEngine.GEMINI -> {
@@ -224,6 +255,16 @@ class SecurePreferences(
             }
             AiEngine.GROUP -> {}
         }
+    }
+
+    /**
+     * Puts an engine back on the model id it ships with. The model fields are free
+     * text on purpose, but a typo there breaks an engine with an error that doesn't
+     * say "you mistyped the model", so settings offers this as the way back.
+     */
+    fun resetModelForEngine(engine: AiEngine) {
+        if (engine == AiEngine.GROUP) return
+        setModelForEngine(engine, engine.defaultModel)
     }
 
     fun getModelForEngine(engine: AiEngine): String {
@@ -288,8 +329,48 @@ class SecurePreferences(
         _dailyTokens.value = updated
     }
 
+    /**
+     * Records one request actually sent to [engine] today.
+     *
+     * Call this once per request as it's dispatched — right before collecting the
+     * stream, not on success — because a request that comes back as a quota error or
+     * a rejected key still counted against the free limit. Test-connection presses in
+     * settings call it too, for the same reason. [AiEngine.GROUP] isn't a provider and
+     * is ignored; a group message records each engine it really called.
+     */
+    fun recordEngineRequest(engine: AiEngine) {
+        if (engine == AiEngine.GROUP) return
+        val today = currentDateStamp()
+        val counts = if (settingsPrefs.getString(KEY_REQUEST_DATE, null) == today) {
+            readStoredRequests().toMutableMap()
+        } else {
+            mutableMapOf()
+        }
+        counts[engine] = (counts[engine] ?: 0) + 1
+        val editor = settingsPrefs.edit().putString(KEY_REQUEST_DATE, today)
+        AiEngine.individualEngines.forEach { candidate ->
+            editor.putInt(requestCountPref(candidate), counts[candidate] ?: 0)
+        }
+        editor.apply()
+        _dailyRequests.value = counts.toMap()
+    }
+
     fun refreshDailyTokens() {
         _dailyTokens.value = readTodayTokens()
+        _dailyRequests.value = readTodayRequests()
+    }
+
+    /**
+     * Removes the API keys and the Keystore key that encrypts them, and nothing else.
+     * Conversations, memories and settings survive, which is the whole point of
+     * splitting this from clearing conversations.
+     */
+    fun clearApiKeysOnly() {
+        securePrefs.edit().clear().apply()
+        keyCipher.deleteKey()
+        _hasGeminiKey.value = false
+        _hasGroqKey.value = false
+        _hasOpenRouterKey.value = false
     }
 
     fun clearAll() {
@@ -306,8 +387,10 @@ class SecurePreferences(
         _hasGroqKey.value = false
         _hasOpenRouterKey.value = false
         _dailyTokens.value = 0
+        _dailyRequests.value = emptyMap()
         _temperature.value = 0.7f
         _languageDialect.value = LanguageDialect.SIMPLIFIED_FUSHA
+        _discussionRounds.value = DEFAULT_DISCUSSION_ROUNDS
         _characterAnimationEnabled.value = true
         _reduceMotionSetting.value = false
     }
@@ -334,6 +417,24 @@ class SecurePreferences(
             AiEngine.GROQ -> _hasGroqKey.value = hasKey
             AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> _hasOpenRouterKey.value = hasKey
             AiEngine.GROUP -> {}
+        }
+    }
+
+    private fun requestCountPref(engine: AiEngine): String {
+        return "daily_requests_${engine.id}"
+    }
+
+    private fun readStoredRequests(): Map<AiEngine, Int> {
+        return AiEngine.individualEngines
+            .associateWith { engine -> settingsPrefs.getInt(requestCountPref(engine), 0) }
+            .filterValues { it > 0 }
+    }
+
+    private fun readTodayRequests(): Map<AiEngine, Int> {
+        return if (settingsPrefs.getString(KEY_REQUEST_DATE, null) == currentDateStamp()) {
+            readStoredRequests()
+        } else {
+            emptyMap()
         }
     }
 
@@ -391,6 +492,12 @@ class SecurePreferences(
         private const val KEY_NEMOTRON_MODEL = "model_nemotron"
         private const val KEY_TOKEN_DATE = "daily_token_date"
         private const val KEY_TOKEN_COUNT = "daily_token_count"
+        private const val KEY_REQUEST_DATE = "daily_request_date"
+        private const val KEY_DISCUSSION_ROUNDS = "discussion_rounds"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+
+        const val MIN_DISCUSSION_ROUNDS = 0
+        const val MAX_DISCUSSION_ROUNDS = 2
+        const val DEFAULT_DISCUSSION_ROUNDS = 1
     }
 }

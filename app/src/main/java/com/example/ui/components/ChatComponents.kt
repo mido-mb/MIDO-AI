@@ -90,6 +90,7 @@ import com.example.data.local.MessageEntity
 import com.example.data.model.AiEngine
 import com.example.data.model.ChatErrorType
 import com.example.data.model.ChatMode
+import com.example.data.model.EngineActivity
 import com.example.data.repository.ChatRepository
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.LocalMidoPalette
@@ -322,11 +323,18 @@ fun EngineSwitcherStrip(
 @Composable
 fun GroupChatControlPanel(
     roundInfo: String?,
+    // A discussion is running. Background tasks deliberately don't count
+    // here: they have their own lines and stop buttons below, and they
+    // shouldn't block a summary or another round.
     isStreaming: Boolean,
     onStopRound: () -> Unit,
     onRequestSummary: () -> Unit,
     onAskEngineDirectly: (AiEngine) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    engineActivities: Map<AiEngine, EngineActivity> = emptyMap(),
+    canContinueDiscussion: Boolean = false,
+    onContinueDiscussion: () -> Unit = {},
+    onStopEngine: (AiEngine) -> Unit = {}
 ) {
     val palette = LocalMidoPalette.current
     var showHonestyInfo by remember { mutableStateOf(false) }
@@ -391,9 +399,10 @@ fun GroupChatControlPanel(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     AiEngine.individualEngines.forEach { engine ->
+                        val busy = engineActivities[engine]?.busy == true
                         OutlinedButton(
                             onClick = { onAskEngineDirectly(engine) },
-                            enabled = !isStreaming,
+                            enabled = !busy,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, engine.stageColor.copy(alpha = 0.7f)),
                             contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
@@ -403,12 +412,61 @@ fun GroupChatControlPanel(
                                 .testTag("group_rect_${engine.id}")
                         ) {
                             Text(
-                                text = "اسأل\n${engine.displayName}",
+                                text = if (busy) {
+                                    "مشغول\n${engine.displayName}"
+                                } else {
+                                    "اسأل\n${engine.displayName}"
+                                },
                                 fontSize = 9.5.sp,
                                 lineHeight = 12.sp,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2
                             )
+                        }
+                    }
+                }
+
+                // Who's busy doing what, with a stop that cancels only that
+                // engine. A task keeps its line here while the others discuss.
+                AiEngine.individualEngines.forEach { engine ->
+                    val activity = engineActivities[engine]
+                    if (activity != null && activity.busy) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(engine.stageColor)
+                            )
+                            Text(
+                                text = "${engine.displayName}: ${activity.label ?: "يخدم…"}",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = palette.textPrimary,
+                                    fontSize = 11.5.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { onStopEngine(engine) },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("stop_engine_${engine.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Stop,
+                                    contentDescription = "أوقف ${engine.displayName}",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -439,6 +497,25 @@ fun GroupChatControlPanel(
                         }
                     }
 
+                    // One press, exactly one more round, then it stops on its
+                    // own. Nothing here loops automatically, because four
+                    // calls a round is real money on free quotas.
+                    OutlinedButton(
+                        onClick = onContinueDiscussion,
+                        enabled = canContinueDiscussion,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BrandBlue),
+                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(50.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 34.dp)
+                            .testTag("continue_discussion_button")
+                    ) {
+                        Icon(Icons.Outlined.Groups, null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("كملو النقاش", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+
                     OutlinedButton(
                         onClick = onRequestSummary,
                         enabled = !isStreaming,
@@ -451,7 +528,7 @@ fun GroupChatControlPanel(
                     ) {
                         Icon(Icons.Outlined.Summarize, null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("طلب ملخص متفق عليه", fontSize = 11.sp)
+                        Text("ملخص متفق عليه", fontSize = 11.sp)
                     }
                 }
 
@@ -1058,7 +1135,11 @@ fun ChatComposer(
     onRemoveImage: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    engineActivities: Map<AiEngine, EngineActivity> = emptyMap(),
+    // Null hides the task chips entirely, which is how the composer looked
+    // before per-engine tasks existed.
+    onAssignTask: ((AiEngine) -> Unit)? = null
 ) {
     val palette = LocalMidoPalette.current
     val view = LocalView.current
@@ -1138,7 +1219,6 @@ fun ChatComposer(
 
             IconButton(
                 onClick = onToggleVoiceInput,
-                enabled = !isStreaming,
                 modifier = Modifier.testTag("voice_input_button")
             ) {
                 Icon(
@@ -1149,6 +1229,55 @@ fun ChatComposer(
                 )
             }
 
+            // Aiming the same text at one engine as its own task. Busy engines
+            // can't take a second one, and a photo or PDF only goes to Gemini,
+            // said out loud instead of failing after Mido taps.
+            val assignTask = onAssignTask
+            if (assignTask != null && canSend) {
+                val hasAttachment = !pendingImagePath.isNullOrBlank()
+                Text(
+                    text = if (hasAttachment) {
+                        "أو اعطيها كمهمة — تحليل الصور وPDF عند Gemini برك"
+                    } else {
+                        "أو اعطيها كمهمة لمحرك وحدو، ويخدمها في الخلفية"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = palette.textSecondary,
+                        fontSize = 11.sp
+                    ),
+                    modifier = Modifier.padding(start = 8.dp, top = 2.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    AiEngine.individualEngines.forEach { engine ->
+                        val busy = engineActivities[engine]?.busy == true
+                        val fileBlocked = hasAttachment && engine != AiEngine.GEMINI
+                        OutlinedButton(
+                            onClick = { assignTask(engine) },
+                            enabled = !busy && !fileBlocked,
+                            shape = RoundedCornerShape(50.dp),
+                            border = BorderStroke(1.dp, engine.stageColor.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 32.dp)
+                                .testTag("assign_task_${engine.id}")
+                        ) {
+                            Text(
+                                text = if (busy) "${engine.displayName} • مشغول" else engine.displayName,
+                                fontSize = 9.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1157,26 +1286,24 @@ fun ChatComposer(
             ) {
                 IconButton(
                     onClick = onPickImage,
-                    enabled = !isStreaming,
                     modifier = Modifier.testTag("attach_image_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Image,
                         contentDescription = stringResource(R.string.cd_attach_image),
-                        tint = if (isStreaming) palette.textSecondary.copy(alpha = 0.4f) else BrandBlue,
+                        tint = BrandBlue,
                         modifier = Modifier.size(22.dp)
                     )
                 }
 
                 IconButton(
                     onClick = onPickFile,
-                    enabled = !isStreaming,
                     modifier = Modifier.testTag("attach_file_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AttachFile,
                         contentDescription = "إرفاق ملف أو PDF",
-                        tint = if (isStreaming) palette.textSecondary.copy(alpha = 0.4f) else BrandBlue,
+                        tint = BrandBlue,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -1209,6 +1336,9 @@ fun ChatComposer(
                     )
                 }
 
+                // Send used to be replaced by stop, which meant Mido couldn't
+                // write to anybody while one engine answered. Both show now:
+                // a message to a busy engine queues instead of disappearing.
                 if (isStreaming) {
                     IconButton(
                         onClick = {
@@ -1237,15 +1367,15 @@ fun ChatComposer(
                             )
                         }
                     }
-                } else {
-                    IconButton(
-                        onClick = {
-                            if (canSend) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                onSend()
-                            }
-                        },
-                        enabled = canSend,
+                }
+                IconButton(
+                    onClick = {
+                        if (canSend) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSend()
+                        }
+                    },
+                    enabled = canSend,
                         interactionSource = sendInteractionSource,
                         modifier = Modifier
                             .graphicsLayer {
@@ -1272,7 +1402,6 @@ fun ChatComposer(
                             )
                         }
                     }
-                }
             }
         }
     }

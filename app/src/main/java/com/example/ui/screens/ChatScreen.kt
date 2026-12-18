@@ -101,7 +101,6 @@ fun ChatScreen(
     onNavigateToSettings: () -> Unit
 ) {
     val palette = LocalMidoPalette.current
-    val reduceMotion = rememberReduceMotion()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -115,6 +114,12 @@ fun ChatScreen(
     val pendingImagePath by viewModel.pendingImagePath.collectAsStateWithLifecycle()
     val attachmentError by viewModel.attachmentError.collectAsStateWithLifecycle()
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
+    val engineActivities by viewModel.engineActivities.collectAsStateWithLifecycle()
+    val isDiscussionRunning by viewModel.isDiscussionRunning.collectAsStateWithLifecycle()
+    val canContinueDiscussion by viewModel.canContinueDiscussion.collectAsStateWithLifecycle()
+    val characterAnimationEnabled by viewModel.characterAnimationEnabled.collectAsStateWithLifecycle()
+    val reduceMotionSetting by viewModel.reduceMotionSetting.collectAsStateWithLifecycle()
+    val reduceMotion = rememberReduceMotion() || reduceMotionSetting
     val hasFirstToken by viewModel.hasReceivedFirstToken.collectAsStateWithLifecycle()
     val isSlowWaiting by viewModel.isSlowWaiting.collectAsStateWithLifecycle()
     val lastErrorType by viewModel.lastErrorType.collectAsStateWithLifecycle()
@@ -345,6 +350,9 @@ fun ChatScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 // Persistent Morphing Stage with Stitch Glow & Sparkles
                 CharacterStage(
+                    engineActivities = engineActivities,
+                    clipsEnabled = characterAnimationEnabled,
+                    onLaughFinished = { viewModel.onLaughFinished(it) },
                     engine = selectedEngine,
                     baseExpression = baseExpression,
                     isStreamingTalking = isStreaming && hasFirstToken && !isTapHappy,
@@ -415,10 +423,14 @@ fun ChatScreen(
                         if (selectedEngine == com.example.data.model.AiEngine.GROUP) {
                             GroupChatControlPanel(
                                 roundInfo = groupRoundInfo,
-                                isStreaming = isStreaming,
-                                onStopRound = { viewModel.stopStreaming() },
+                                isStreaming = isDiscussionRunning,
+                                onStopRound = { viewModel.stopDiscussion() },
                                 onRequestSummary = { viewModel.requestGroupSummary() },
-                                onAskEngineDirectly = { viewModel.askEngineDirectly(it) }
+                                onAskEngineDirectly = { viewModel.askEngineDirectly(it) },
+                                engineActivities = engineActivities,
+                                canContinueDiscussion = canContinueDiscussion,
+                                onContinueDiscussion = { viewModel.continueGroupDiscussion() },
+                                onStopEngine = { viewModel.stopEngineTask(it) }
                             )
                         }
 
@@ -488,11 +500,13 @@ fun ChatScreen(
                                         nextStepInput = nextStep.orEmpty()
                                         showNextStepDialog = true
                                     },
-                                    enabled = currentConversationId != null && !isStreaming
+                                    enabled = currentConversationId != null
                                 ) {
                                     Text(if (nextStep.isNullOrBlank()) "تثبيت الخطوة التالية" else "الخطوة التالية: $nextStep")
                                 }
                                 ChatComposer(
+                                    engineActivities = engineActivities,
+                                    onAssignTask = { viewModel.assignComposerTask(it) },
                                     text = composerText,
                                     pendingImagePath = pendingImagePath,
                                     isStreaming = isStreaming,

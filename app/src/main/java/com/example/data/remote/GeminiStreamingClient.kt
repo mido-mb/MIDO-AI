@@ -259,12 +259,18 @@ class GeminiStreamingClient(
                     }
                 }
             }
-            if (msg.content.isNotBlank() && !msg.content.isNullReply()) {
-                val text = if (msg.role == ChatRepository.ROLE_MODEL && msg.engine != AiEngine.GEMINI.id) {
+            // Group transcripts name everybody. Without [ميدو] the engine
+            // can't tell the user apart from a colleague, since colleagues
+            // also arrive in the user role. Gemini's own replies stay
+            // unlabelled because they already carry the model role.
+            val text = when {
+                msg.role == ChatRepository.ROLE_USER && msg.engine == AiEngine.GROUP.id ->
+                    "[ميدو]: ${msg.content.ifBlank { "[مرفق]" }}"
+                msg.role == ChatRepository.ROLE_MODEL && msg.engine != AiEngine.GEMINI.id ->
                     "[${AiEngine.fromId(msg.engine).displayName}]: ${msg.content}"
-                } else {
-                    msg.content
-                }
+                else -> msg.content
+            }
+            if (text.isNotBlank() && !msg.content.isNullReply()) {
                 parts.put(JSONObject().put("text", text))
             }
             if (parts.length() > 0) {

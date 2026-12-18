@@ -119,6 +119,11 @@ class MainActivity : ComponentActivity() {
                                     navController.navigate(ROUTE_UPDATES) {
                                         launchSingleTop = true
                                     }
+                                },
+                                onOpenMemory = {
+                                    navController.navigate(ROUTE_MEMORY) {
+                                        launchSingleTop = true
+                                    }
                                 }
                             )
                         }
