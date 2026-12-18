@@ -62,10 +62,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import com.example.R
@@ -324,8 +326,10 @@ fun ChatScreen(
                 .background(palette.surface0)
         ) {
             val totalHeight = maxHeight
+            val imeHeight = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+            val stableHeight = totalHeight + imeHeight
             // STAGE SIZE RULE: Stage takes stageSizeRatio of screen (default 50%), stays half screen, does not shrink
-            val calculatedStageHeight = (totalHeight * stageSizeRatio).coerceIn(180.dp, totalHeight * 0.65f)
+            val calculatedStageHeight = (stableHeight * stageSizeRatio).coerceIn(180.dp, stableHeight * 0.65f)
 
             Column(modifier = Modifier.fillMaxSize()) {
                 // Persistent Morphing Stage with Stitch Glow & Sparkles

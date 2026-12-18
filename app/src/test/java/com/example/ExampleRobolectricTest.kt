@@ -8,6 +8,7 @@ import com.example.data.local.SecurePreferences
 import com.example.data.model.AiEngine
 import com.example.data.remote.GeminiStreamingClient
 import com.example.data.remote.OpenAiCompatibleStreamingClient
+import com.example.data.update.UpdateIntegrity
 import com.example.data.model.LanguageDialect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,10 +19,29 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+    @Test
+    fun `update checksum accepts only exact SHA-256 content match`() {
+        val apk = File.createTempFile("update-integrity", ".apk")
+        try {
+            apk.writeText("abc")
+            assertTrue(
+                UpdateIntegrity.matchesSha256(
+                    apk,
+                    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                )
+            )
+            assertFalse(UpdateIntegrity.matchesSha256(apk, "0".repeat(64)))
+            assertFalse(UpdateIntegrity.matchesSha256(apk, "not-a-checksum"))
+        } finally {
+            apk.delete()
+        }
+    }
 
     @Test
     fun `read string and drawables from context`() {

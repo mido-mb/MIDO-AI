@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,12 +30,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,10 +48,7 @@ fun UpdateScreen(
     onBack: () -> Unit
 ) {
     val palette = LocalMidoPalette.current
-    val context = LocalContext.current
     val state by viewModel.updateState.collectAsStateWithLifecycle()
-    var openError by remember { mutableStateOf<String?>(null) }
-
     Scaffold(
         containerColor = palette.surface0,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -158,22 +147,6 @@ fun UpdateScreen(
                                 Icon(Icons.Outlined.Download, contentDescription = null)
                                 Text("تحميل وتثبيت")
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    openError = null
-                                    try {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(current.info.apkUrl))
-                                        )
-                                    } catch (_: ActivityNotFoundException) {
-                                        openError = "لا يوجد تطبيق متاح لفتح رابط التنزيل."
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Outlined.OpenInNew, contentDescription = null)
-                                Text("فتح رابط التنزيل")
-                            }
                         }
                         is UpdateUiState.Error -> UpdateMessage(
                             title = "تعذّر التحقق أو الاتصال",
@@ -210,16 +183,8 @@ fun UpdateScreen(
                             }
                         }
                     }
-                    openError?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
                     OutlinedButton(
                         onClick = {
-                            openError = null
                             viewModel.checkForUpdates()
                         },
                         enabled = state !is UpdateUiState.Checking && state !is UpdateUiState.Downloading,
