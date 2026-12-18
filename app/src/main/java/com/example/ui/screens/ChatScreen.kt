@@ -90,7 +90,6 @@ import com.example.ui.components.ChatMessageItem
 import com.example.ui.components.ConversationRow
 import com.example.ui.components.EmptyChatState
 import com.example.ui.components.EngineSwitcherStrip
-import com.example.ui.components.GroupChatControlPanel
 import com.example.ui.components.rememberReduceMotion
 import com.example.ui.theme.LocalMidoPalette
 import kotlinx.coroutines.launch
@@ -120,7 +119,6 @@ fun ChatScreen(
     val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
     val engineActivities by viewModel.engineActivities.collectAsStateWithLifecycle()
     val isDiscussionRunning by viewModel.isDiscussionRunning.collectAsStateWithLifecycle()
-    val canContinueDiscussion by viewModel.canContinueDiscussion.collectAsStateWithLifecycle()
     val characterAnimationEnabled by viewModel.characterAnimationEnabled.collectAsStateWithLifecycle()
     val reduceMotionSetting by viewModel.reduceMotionSetting.collectAsStateWithLifecycle()
     val reduceMotion = rememberReduceMotion() || reduceMotionSetting
@@ -132,7 +130,6 @@ fun ChatScreen(
     val isVoiceListening by viewModel.isVoiceListening.collectAsStateWithLifecycle()
     val voiceRms by viewModel.voiceRms.collectAsStateWithLifecycle()
     val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
-    val groupRoundInfo by viewModel.groupRoundInfo.collectAsStateWithLifecycle()
     val activeSpeakingEngine by viewModel.activeSpeakingEngine.collectAsStateWithLifecycle()
     val talkTokenSequence by viewModel.talkTokenSequence.collectAsStateWithLifecycle()
     val nextStep by viewModel.nextStep.collectAsStateWithLifecycle()
@@ -399,19 +396,6 @@ fun ChatScreen(
                                 onEngineSelected = { viewModel.onEngineSelected(it) }
                             )
                         }
-                        if (selectedEngine == com.example.data.model.AiEngine.GROUP) {
-                            GroupChatControlPanel(
-                                roundInfo = groupRoundInfo,
-                                isStreaming = isDiscussionRunning,
-                                onStopRound = { viewModel.stopDiscussion() },
-                                onRequestSummary = { viewModel.requestGroupSummary() },
-                                onAskEngineDirectly = { viewModel.askEngineDirectly(it) },
-                                engineActivities = engineActivities,
-                                canContinueDiscussion = canContinueDiscussion,
-                                onContinueDiscussion = { viewModel.continueGroupDiscussion() },
-                                onStopEngine = { viewModel.stopEngineTask(it) }
-                            )
-                        }
 
                         // Scrollable chat conversation or tightened empty state
                         Box(
@@ -521,7 +505,7 @@ fun ChatScreen(
                                     onAssignTask = { viewModel.assignComposerTask(it) },
                                     text = composerText,
                                     pendingImagePath = pendingImagePath,
-                                    isStreaming = isStreaming,
+                                    isStreaming = isStreaming || (selectedEngine == AiEngine.GROUP && isDiscussionRunning),
                                     isVoiceListening = isVoiceListening,
                                     reduceMotion = reduceMotion,
                                     onTextChanged = { viewModel.onComposerTextChanged(it) },
@@ -558,7 +542,13 @@ fun ChatScreen(
                                     },
                                     onRemoveImage = { viewModel.removePendingImage() },
                                     onSend = { viewModel.sendMessage() },
-                                    onStop = { viewModel.stopStreaming() }
+                                    onStop = {
+                                        if (selectedEngine == AiEngine.GROUP) {
+                                            viewModel.stopDiscussion()
+                                        } else {
+                                            viewModel.stopStreaming()
+                                        }
+                                    }
                                 )
                             }
                         }

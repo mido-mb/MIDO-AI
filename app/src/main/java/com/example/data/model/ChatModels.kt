@@ -38,14 +38,14 @@ enum class AiEngine(
         keyConsoleUrl = "https://openrouter.ai/keys",
         keyConsoleName = "openrouter.ai/keys"
     ),
-    MISTRAL(
-        id = "mistral",
-        displayName = "Mistral",
-        arabicBadge = "Mistral",
-        stageColor = Color(0xFFFF7000), // Mistral Orange
-        defaultModel = "mistral-small-latest",
-        keyConsoleUrl = "https://console.mistral.ai/api-keys",
-        keyConsoleName = "console.mistral.ai"
+    COHERE(
+        id = "cohere",
+        displayName = "Cohere",
+        arabicBadge = "Cohere",
+        stageColor = Color(0xFF76B900), // Matches the 4th green character hoodie & clips
+        defaultModel = "command-r-08-2024",
+        keyConsoleUrl = "https://dashboard.cohere.com/api-keys",
+        keyConsoleName = "dashboard.cohere.com"
     ),
     GROUP(
         id = "group",
@@ -61,12 +61,12 @@ enum class AiEngine(
 
     companion object {
         fun fromId(id: String?): AiEngine {
-            if (id.equals("nemotron", ignoreCase = true)) return MISTRAL
+            if (id.equals("nemotron", ignoreCase = true) || id.equals("mistral", ignoreCase = true)) return COHERE
             return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: GEMINI
         }
         val selectableEngines: List<AiEngine> get() = entries.toList()
-        val individualEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER, MISTRAL)
-        val keyEntryEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER, MISTRAL)
+        val individualEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER, COHERE)
+        val keyEntryEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER, COHERE)
     }
 }
 

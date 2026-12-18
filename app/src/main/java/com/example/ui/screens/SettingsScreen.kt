@@ -1070,7 +1070,7 @@ fun SettingsScreen(
             },
             text = {
                 Text(
-                    text = "يتمسحوا مفاتيح Gemini وGroq وOpenRouter وMistral من التخزين المشفّر. محادثاتك وذاكرتك وإعداداتك تبقى كما هي.",
+                    text = "يتمسحوا مفاتيح Gemini وGroq وOpenRouter وCohere من التخزين المشفّر. محادثاتك وذاكرتك وإعداداتك تبقى كما هي.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1118,24 +1118,24 @@ private fun EngineConfigCard(
     val hasGeminiKey by viewModel.securePreferences.hasGeminiKey.collectAsStateWithLifecycle()
     val hasGroqKey by viewModel.securePreferences.hasGroqKey.collectAsStateWithLifecycle()
     val hasOpenRouterKey by viewModel.securePreferences.hasOpenRouterKey.collectAsStateWithLifecycle()
-    val hasMistralKey by viewModel.securePreferences.hasMistralKey.collectAsStateWithLifecycle()
+    val hasCohereKey by viewModel.securePreferences.hasCohereKey.collectAsStateWithLifecycle()
     val hasKey = when (engine) {
         AiEngine.GEMINI -> hasGeminiKey
         AiEngine.GROQ -> hasGroqKey
         AiEngine.OPENROUTER -> hasOpenRouterKey
-        AiEngine.MISTRAL -> hasMistralKey
+        AiEngine.COHERE -> hasCohereKey
         AiEngine.GROUP -> false
     }
 
     val geminiModel by viewModel.securePreferences.geminiModel.collectAsStateWithLifecycle()
     val groqModel by viewModel.securePreferences.groqModel.collectAsStateWithLifecycle()
     val openRouterModel by viewModel.securePreferences.openRouterModel.collectAsStateWithLifecycle()
-    val mistralModel by viewModel.securePreferences.mistralModel.collectAsStateWithLifecycle()
+    val cohereModel by viewModel.securePreferences.cohereModel.collectAsStateWithLifecycle()
     val currentModel = when (engine) {
         AiEngine.GEMINI -> geminiModel
         AiEngine.GROQ -> groqModel
         AiEngine.OPENROUTER -> openRouterModel
-        AiEngine.MISTRAL -> mistralModel
+        AiEngine.COHERE -> cohereModel
         AiEngine.GROUP -> AiEngine.GEMINI.defaultModel
     }
 
@@ -1368,7 +1368,7 @@ private fun EngineConfigCard(
                 enabled = inputKey.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = engineAccent,
-                    contentColor = if (engine == AiEngine.GEMINI || engine == AiEngine.MISTRAL) Color(0xFF071A2E) else Color.White
+                    contentColor = if (engine == AiEngine.GEMINI || engine == AiEngine.COHERE) Color(0xFF071A2E) else Color.White
                 ),
                 modifier = Modifier
                     .weight(1f)

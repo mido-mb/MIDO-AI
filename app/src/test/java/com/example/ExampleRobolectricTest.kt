@@ -39,13 +39,14 @@ class ExampleRobolectricTest {
         assertTrue(context.resources.getDrawable(R.drawable.img_launcher_char, null) != null)
         assertTrue(context.resources.getDrawable(R.drawable.splash_screen, null) != null)
         assertEquals(4, AiEngine.individualEngines.size)
-        assertEquals(AiEngine.MISTRAL, AiEngine.individualEngines[3])
-        assertEquals(AiEngine.MISTRAL, AiEngine.fromId("nemotron"))
-        assertEquals(listOf(AiEngine.GEMINI, AiEngine.GROQ, AiEngine.OPENROUTER, AiEngine.MISTRAL), AiEngine.keyEntryEngines)
+        assertEquals(AiEngine.COHERE, AiEngine.individualEngines[3])
+        assertEquals(AiEngine.COHERE, AiEngine.fromId("nemotron"))
+        assertEquals(AiEngine.COHERE, AiEngine.fromId("mistral"))
+        assertEquals(listOf(AiEngine.GEMINI, AiEngine.GROQ, AiEngine.OPENROUTER, AiEngine.COHERE), AiEngine.keyEntryEngines)
     }
 
     @Test
-    fun `secure preferences stores encrypted keys for all engines including mistral and appearance`() {
+    fun `secure preferences stores encrypted keys for all engines including cohere and appearance`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("mido_secure_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("mido_settings_prefs", Context.MODE_PRIVATE).edit().clear().commit()
@@ -74,18 +75,18 @@ class ExampleRobolectricTest {
         assertTrue(prefs.hasKeyForEngine(AiEngine.GROQ))
         assertEquals(groqKey, prefs.getApiKey(AiEngine.GROQ))
 
-        // OpenRouter and Mistral now own independent keys
+        // OpenRouter and Cohere now own independent keys
         val openRouterKey = "sk-or-v1-OpenRouter789"
         prefs.saveApiKey(AiEngine.OPENROUTER, openRouterKey)
         assertTrue(prefs.hasKeyForEngine(AiEngine.OPENROUTER))
-        assertFalse(prefs.hasKeyForEngine(AiEngine.MISTRAL))
+        assertFalse(prefs.hasKeyForEngine(AiEngine.COHERE))
         assertEquals(openRouterKey, prefs.getApiKey(AiEngine.OPENROUTER))
 
-        val mistralKey = "mistral_secret_key_999"
-        prefs.saveApiKey(AiEngine.MISTRAL, mistralKey)
-        assertTrue(prefs.hasKeyForEngine(AiEngine.MISTRAL))
-        assertEquals(mistralKey, prefs.getApiKey(AiEngine.MISTRAL))
-        assertEquals("mistral-small-latest", prefs.getModelForEngine(AiEngine.MISTRAL))
+        val cohereKey = "cohere_secret_key_999"
+        prefs.saveApiKey(AiEngine.COHERE, cohereKey)
+        assertTrue(prefs.hasKeyForEngine(AiEngine.COHERE))
+        assertEquals(cohereKey, prefs.getApiKey(AiEngine.COHERE))
+        assertEquals("command-r-08-2024", prefs.getModelForEngine(AiEngine.COHERE))
 
         // Verify plain text is not stored in raw shared prefs
         val rawStored = context.getSharedPreferences("mido_secure_prefs", Context.MODE_PRIVATE)

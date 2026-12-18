@@ -155,7 +155,7 @@ fun EngineSwitcherStrip(
                 val contentColor = if (isSelected) accentColor else palette.textSecondary
                 val tabWeight = when (engine) {
                     AiEngine.OPENROUTER -> 1.32f
-                    AiEngine.MISTRAL -> 1.04f
+                    AiEngine.COHERE -> 1.00f
                     AiEngine.GEMINI -> 0.98f
                     AiEngine.GROQ -> 0.84f
                     AiEngine.GROUP -> 0.96f
@@ -219,122 +219,6 @@ fun EngineSwitcherStrip(
                                 .height(2.5.dp)
                                 .clip(RoundedCornerShape(50.dp))
                                 .background(if (isSelected) accentColor else Color.Transparent)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun GroupChatControlPanel(
-    roundInfo: String?,
-    isStreaming: Boolean,
-    onStopRound: () -> Unit,
-    onRequestSummary: () -> Unit,
-    onAskEngineDirectly: (AiEngine) -> Unit,
-    modifier: Modifier = Modifier,
-    engineActivities: Map<AiEngine, EngineActivity> = emptyMap(),
-    canContinueDiscussion: Boolean = false,
-    onContinueDiscussion: () -> Unit = {},
-    onStopEngine: (AiEngine) -> Unit = {}
-) {
-    val palette = LocalMidoPalette.current
-    val busyEngines = AiEngine.individualEngines.filter { engineActivities[it]?.busy == true }
-    if (!isStreaming && busyEngines.isEmpty() && roundInfo == null) return
-
-    Surface(
-        color = palette.surface1,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, palette.outlineSecondary),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (isStreaming || roundInfo != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(palette.stageBlue)
-                        )
-                        Text(
-                            text = roundInfo ?: "جاري النقاش بين المحركات...",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary,
-                                fontSize = 11.5.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (isStreaming) {
-                        OutlinedButton(
-                            onClick = onStopRound,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(50.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.heightIn(min = 36.dp)
-                        ) {
-                            Icon(Icons.Outlined.Stop, null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("إيقاف", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            busyEngines.forEach { engine ->
-                val activity = engineActivities[engine] ?: return@forEach
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(engine.stageColor)
-                    )
-                    Text(
-                        text = "${engine.displayName}: ${activity.label ?: "يخدم…"}",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = palette.textPrimary,
-                            fontSize = 11.5.sp
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { onStopEngine(engine) },
-                        modifier = Modifier.testTag("stop_engine_${engine.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Stop,
-                            contentDescription = "أوقف ${engine.displayName}",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -469,7 +353,7 @@ private fun AssistantMessageBubble(
         AiEngine.GEMINI -> palette.stageBlue
         AiEngine.GROQ -> Color(0xFFF05138)
         AiEngine.OPENROUTER -> if (palette.isLight) Color(0xFF4F46E5) else Color(0xFF818CF8)
-        AiEngine.MISTRAL -> Color(0xFFFF7000)
+        AiEngine.COHERE -> Color(0xFF76B900)
         AiEngine.GROUP -> Color(0xFF6366F1)
     }
 
@@ -719,7 +603,7 @@ fun EmptyChatState(
             )
             Text(
                 text = if (engine == AiEngine.GROUP) {
-                    "نمط المحادثة الجماعية: Gemini و Groq و OpenRouter و Mistral يتناوبون الردود."
+                    "نمط المحادثة الجماعية: Gemini و Groq و OpenRouter و Cohere يتناوبون الردود."
                 } else {
                     "مساعدك البرمجي والذكي باللغة العربية. اختر الأسلوب وابدأ المحادثة."
                 },

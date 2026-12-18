@@ -72,7 +72,7 @@ class OpenAiCompatibleStreamingClient(
         val baseUrl = when (engine) {
             AiEngine.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
             AiEngine.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
-            AiEngine.MISTRAL -> "https://api.mistral.ai/v1/chat/completions"
+            AiEngine.COHERE -> "https://api.cohere.ai/compatibility/v1/chat/completions"
             else -> ""
         }
 
@@ -194,7 +194,7 @@ class OpenAiCompatibleStreamingClient(
             val baseUrl = when (engine) {
                 AiEngine.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
                 AiEngine.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
-                AiEngine.MISTRAL -> "https://api.mistral.ai/v1/chat/completions"
+                AiEngine.COHERE -> "https://api.cohere.ai/compatibility/v1/chat/completions"
                 else -> ""
             }
 

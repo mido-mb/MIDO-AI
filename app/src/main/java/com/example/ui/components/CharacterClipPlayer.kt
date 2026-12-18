@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,7 +78,7 @@ internal fun resolveCharacterClip(
 ): ResolvedCharacterClip? {
     val target = if (engine == AiEngine.GROUP) AiEngine.GEMINI else engine
 
-    val clipPrefix = if (target == AiEngine.MISTRAL) "nemotron" else target.id
+    val clipPrefix = if (target == AiEngine.COHERE) "nemotron" else target.id
 
     fun lookup(clipState: CharacterState): Int = context.resources.getIdentifier(
         "char_${clipPrefix}_${clipState.clipName}",
@@ -118,9 +119,8 @@ internal fun characterClipBackground(
     clip: ResolvedCharacterClip?,
     clipsOn: Boolean
 ): Color {
-    // Every clip now carries its baked stage colour behind the character, so keep the
-    // Mistral video stage colour aligned with its existing clip background to prevent seams.
-    return if (engine == AiEngine.MISTRAL && clipsOn && clip != null) {
+    // Keep the Cohere video stage colour aligned with its existing green clip background to prevent seams.
+    return if (engine == AiEngine.COHERE && clipsOn && clip != null) {
         Color(0xFF76B900)
     } else {
         engine.stageColor
@@ -298,18 +298,24 @@ internal fun CharacterClipView(
         overlay = null
     }
 
-    BoxWithConstraints(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier.clipToBounds()) {
         // Every delivered clip is square, and the aspect is read from the file anyway, so a
         // future clip in another shape still sits on the bottom edge at the right proportions.
         val clipWidth = minOf(maxWidth, maxHeight * videoAspect)
         val clipHeight = if (videoAspect > 0f) clipWidth / videoAspect else maxHeight
+        val isVideoVisible = clip != null && failedResId != clip.resId
 
         Image(
             painter = painterResource(id = posterRes),
             contentDescription = contentDescription,
             alignment = Alignment.BottomCenter,
             contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    // Hide the static poster once the video has faded in so mismatched crops never ghost behind it.
+                    alpha = if (isVideoVisible) (1f - videoAlpha.value).coerceIn(0f, 1f) else 1f
+                }
         )
 
         AndroidView(

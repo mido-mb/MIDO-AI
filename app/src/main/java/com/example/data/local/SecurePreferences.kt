@@ -134,7 +134,7 @@ class SecurePreferences(
      * How many discussion rounds a group message runs on its own after the
      * independent answer round: 0 = answers only, 1 = answers plus one
      * discussion round (the default), 2 = answers plus two. Capped at 2 so a
-     * setting can't spend Nemotron's roughly 50 free daily requests; asking for
+     * setting can't spend free daily requests; asking for
      * more is the explicit «كملو النقاش» button, one round per press.
      */
     private val _discussionRounds = MutableStateFlow(
@@ -158,10 +158,10 @@ class SecurePreferences(
     )
     val openRouterModel: StateFlow<String> = _openRouterModel.asStateFlow()
 
-    private val _mistralModel = MutableStateFlow(
-        settingsPrefs.getString(KEY_MISTRAL_MODEL, AiEngine.MISTRAL.defaultModel) ?: AiEngine.MISTRAL.defaultModel
+    private val _cohereModel = MutableStateFlow(
+        settingsPrefs.getString(KEY_COHERE_MODEL, AiEngine.COHERE.defaultModel) ?: AiEngine.COHERE.defaultModel
     )
-    val mistralModel: StateFlow<String> = _mistralModel.asStateFlow()
+    val cohereModel: StateFlow<String> = _cohereModel.asStateFlow()
 
     private val _themeMode = MutableStateFlow(
         AppThemeMode.fromName(settingsPrefs.getString(KEY_THEME_MODE, AppThemeMode.NAVY.name))
@@ -187,15 +187,15 @@ class SecurePreferences(
     private val _hasOpenRouterKey = MutableStateFlow(loadApiKeyInternal(AiEngine.OPENROUTER) != null)
     val hasOpenRouterKey: StateFlow<Boolean> = _hasOpenRouterKey.asStateFlow()
 
-    private val _hasMistralKey = MutableStateFlow(loadApiKeyInternal(AiEngine.MISTRAL) != null)
-    val hasMistralKey: StateFlow<Boolean> = _hasMistralKey.asStateFlow()
+    private val _hasCohereKey = MutableStateFlow(loadApiKeyInternal(AiEngine.COHERE) != null)
+    val hasCohereKey: StateFlow<Boolean> = _hasCohereKey.asStateFlow()
 
     private val _hasCompletedOnboarding = MutableStateFlow(
         settingsPrefs.getBoolean(KEY_ONBOARDING_COMPLETED, false) ||
         (loadApiKeyInternal(AiEngine.GEMINI) != null ||
             loadApiKeyInternal(AiEngine.GROQ) != null ||
             loadApiKeyInternal(AiEngine.OPENROUTER) != null ||
-            loadApiKeyInternal(AiEngine.MISTRAL) != null)
+            loadApiKeyInternal(AiEngine.COHERE) != null)
     )
     val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
 
@@ -283,9 +283,9 @@ class SecurePreferences(
                 _openRouterModel.value = modelId
                 settingsPrefs.edit().putString(KEY_OPENROUTER_MODEL, modelId).apply()
             }
-            AiEngine.MISTRAL -> {
-                _mistralModel.value = modelId
-                settingsPrefs.edit().putString(KEY_MISTRAL_MODEL, modelId).apply()
+            AiEngine.COHERE -> {
+                _cohereModel.value = modelId
+                settingsPrefs.edit().putString(KEY_COHERE_MODEL, modelId).apply()
             }
             AiEngine.GROUP -> {}
         }
@@ -306,7 +306,7 @@ class SecurePreferences(
             AiEngine.GEMINI -> _geminiModel.value
             AiEngine.GROQ -> _groqModel.value
             AiEngine.OPENROUTER -> _openRouterModel.value
-            AiEngine.MISTRAL -> _mistralModel.value
+            AiEngine.COHERE -> _cohereModel.value
             AiEngine.GROUP -> AiEngine.GEMINI.defaultModel
         }
     }
@@ -343,7 +343,7 @@ class SecurePreferences(
             AiEngine.GEMINI -> _hasGeminiKey.value
             AiEngine.GROQ -> _hasGroqKey.value
             AiEngine.OPENROUTER -> _hasOpenRouterKey.value
-            AiEngine.MISTRAL -> _hasMistralKey.value
+            AiEngine.COHERE -> _hasCohereKey.value
             AiEngine.GROUP -> true // Group checks individual engine keys dynamically
         }
     }
@@ -406,7 +406,7 @@ class SecurePreferences(
         _hasGeminiKey.value = false
         _hasGroqKey.value = false
         _hasOpenRouterKey.value = false
-        _hasMistralKey.value = false
+        _hasCohereKey.value = false
     }
 
     fun clearAll() {
@@ -418,11 +418,11 @@ class SecurePreferences(
         _geminiModel.value = AiEngine.GEMINI.defaultModel
         _groqModel.value = AiEngine.GROQ.defaultModel
         _openRouterModel.value = AiEngine.OPENROUTER.defaultModel
-        _mistralModel.value = AiEngine.MISTRAL.defaultModel
+        _cohereModel.value = AiEngine.COHERE.defaultModel
         _hasGeminiKey.value = false
         _hasGroqKey.value = false
         _hasOpenRouterKey.value = false
-        _hasMistralKey.value = false
+        _hasCohereKey.value = false
         _dailyTokens.value = 0
         _dailyRequests.value = emptyMap()
         _temperature.value = 0.7f
@@ -453,7 +453,7 @@ class SecurePreferences(
             AiEngine.GEMINI -> _hasGeminiKey.value = hasKey
             AiEngine.GROQ -> _hasGroqKey.value = hasKey
             AiEngine.OPENROUTER -> _hasOpenRouterKey.value = hasKey
-            AiEngine.MISTRAL -> _hasMistralKey.value = hasKey
+            AiEngine.COHERE -> _hasCohereKey.value = hasKey
             AiEngine.GROUP -> {}
         }
     }
@@ -527,7 +527,7 @@ class SecurePreferences(
         private const val KEY_GEMINI_MODEL = "model_gemini"
         private const val KEY_GROQ_MODEL = "model_groq"
         private const val KEY_OPENROUTER_MODEL = "model_openrouter"
-        private const val KEY_MISTRAL_MODEL = "model_mistral"
+        private const val KEY_COHERE_MODEL = "model_cohere"
         private const val KEY_THEME_MODE = "app_theme_mode"
         private const val KEY_ACCENT_COLOR = "app_accent_color"
         private const val KEY_FONT_SCALE = "app_font_scale"

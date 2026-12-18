@@ -1051,7 +1051,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 ChatRequest(
                     conversationId = convId,
                     engine = summarizerEngine,
-                    baseSystemPrompt = "أنت ${summarizerEngine.displayName}، وتلخّص النقاش اللي صار بين Gemini وGroq وOpenRouter وMistral في هذي المحادثة الجماعية. الرسائل معلّمة باسم صاحبها: [ميدو] هو المستخدم، وكل محرك باسمو. اعطي ملخصاً واضحاً بالعربية: النقاط المتفق عليها، والخلافات اللي بقات مع اسم كل واحد وموقفو، وبعدها التوصيات العملية. ما تخترعش اتفاق ما صراش.",
+                    baseSystemPrompt = "أنت ${summarizerEngine.displayName}، وتلخّص النقاش اللي صار بين Gemini وGroq وOpenRouter وCohere في هذي المحادثة الجماعية. الرسائل معلّمة باسم صاحبها: [ميدو] هو المستخدم، وكل محرك باسمو. اعطي ملخصاً واضحاً بالعربية: النقاط المتفق عليها، والخلافات اللي بقات مع اسم كل واحد وموقفو، وبعدها التوصيات العملية. ما تخترعش اتفاق ما صراش.",
                     label = "يلخّص النقاش…",
                     failedPrompt = null,
                     failedImagePath = null,

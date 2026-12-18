@@ -267,7 +267,9 @@ fun CharacterStage(
                     crossfadeMillis = crossfadeMillis,
                     contentDescription = characterDescription,
                     onClipFinished = { playback?.onClipFinished?.invoke() },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 48.dp)
                 )
             }
         }
@@ -460,9 +462,9 @@ fun CharacterStage(
 
             // Clean "MIDO AI" wordmark badge
             Surface(
-                color = Color.Black.copy(alpha = 0.26f),
+                color = Color.Black.copy(alpha = 0.36f),
                 shape = RoundedCornerShape(50.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.40f)),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .testTag("mido_ai_wordmark")
@@ -549,7 +551,7 @@ private fun GroupCharacterRectangles(
         modifier = Modifier
             .fillMaxSize()
             // Clear of the top controls, so no rectangle starts underneath the wordmark.
-            .padding(top = 50.dp, start = 8.dp, end = 8.dp, bottom = 8.dp),
+            .padding(top = 48.dp, start = 8.dp, end = 8.dp, bottom = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         AiEngine.individualEngines.chunked(2).forEach { rowEngines ->
@@ -626,9 +628,10 @@ private fun GroupCharacterRectangles(
                             if (label != null) {
                                 StageLabelChip(
                                     text = label,
+                                    compact = true,
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
-                                        .padding(bottom = 6.dp, start = 6.dp, end = 6.dp)
+                                        .padding(bottom = 3.dp, start = 4.dp, end = 4.dp)
                                 )
                             }
                         }
@@ -648,11 +651,15 @@ private val BUSY_STATES = setOf(
 
 /** One short line under a character, readable on a white clip and on an engine colour alike. */
 @Composable
-private fun StageLabelChip(text: String, modifier: Modifier = Modifier) {
+private fun StageLabelChip(
+    text: String,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
     Surface(
-        color = Color.Black.copy(alpha = 0.52f),
+        color = Color.Black.copy(alpha = if (compact) 0.48f else 0.52f),
         shape = RoundedCornerShape(50.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.20f)),
         modifier = modifier
     ) {
         Text(
@@ -660,11 +667,14 @@ private fun StageLabelChip(text: String, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                fontSize = 11.sp
+                fontSize = if (compact) 9.sp else 11.sp
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 10.dp,
+                vertical = if (compact) 1.5.dp else 3.dp
+            )
         )
     }
 }
@@ -794,7 +804,7 @@ private fun engineExpressionDrawable(engine: AiEngine, expression: CharacterExpr
             CharacterExpression.WAITING -> R.drawable.char_openrouter_waiting
             CharacterExpression.ERROR -> R.drawable.char_openrouter_error
         }
-        AiEngine.MISTRAL -> when (expression) {
+        AiEngine.COHERE -> when (expression) {
             CharacterExpression.HAPPY -> R.drawable.char_nemotron_happy
             CharacterExpression.IDLE -> R.drawable.char_nemotron_idle
             CharacterExpression.BLINK -> R.drawable.char_nemotron_blink

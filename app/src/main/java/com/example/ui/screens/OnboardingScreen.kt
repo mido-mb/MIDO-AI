@@ -92,19 +92,19 @@ fun OnboardingScreen(
     val reduceMotion = rememberReduceMotion()
     val density = LocalDensity.current
 
-    // First-launch key wizard: Gemini -> Groq -> OpenRouter -> Mistral (all 4 have free keys)
+    // First-launch key wizard: Gemini -> Groq -> OpenRouter -> Cohere (all 4 have free keys)
     val stepEngines = AiEngine.keyEntryEngines
     var currentStep by remember { mutableIntStateOf(0) }
 
     var geminiKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.GEMINI) ?: "") }
     var groqKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.GROQ) ?: "") }
     var openRouterKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.OPENROUTER) ?: "") }
-    var mistralKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.MISTRAL) ?: "") }
+    var cohereKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.COHERE) ?: "") }
 
     val hasGeminiKey by viewModel.securePreferences.hasGeminiKey.collectAsStateWithLifecycle()
     val hasGroqKey by viewModel.securePreferences.hasGroqKey.collectAsStateWithLifecycle()
     val hasOpenRouterKey by viewModel.securePreferences.hasOpenRouterKey.collectAsStateWithLifecycle()
-    val hasMistralKey by viewModel.securePreferences.hasMistralKey.collectAsStateWithLifecycle()
+    val hasCohereKey by viewModel.securePreferences.hasCohereKey.collectAsStateWithLifecycle()
 
     var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var isTesting by remember { mutableStateOf(false) }
@@ -115,30 +115,30 @@ fun OnboardingScreen(
         AiEngine.GEMINI -> geminiKey
         AiEngine.GROQ -> groqKey
         AiEngine.OPENROUTER -> openRouterKey
-        else -> mistralKey
+        else -> cohereKey
     }
 
     val hasAnyReadyKey = hasGeminiKey ||
         hasGroqKey ||
         hasOpenRouterKey ||
-        hasMistralKey ||
+        hasCohereKey ||
         geminiKey.isNotBlank() ||
         groqKey.isNotBlank() ||
         openRouterKey.isNotBlank() ||
-        mistralKey.isNotBlank()
+        cohereKey.isNotBlank()
 
     val engineDesc = when (activeEngine) {
         AiEngine.GEMINI -> "محرك Gemini الأساسي من Google. مجاني وسريع جداً ويدعم الصور والملفات."
         AiEngine.GROQ -> "محرك Groq فائق السرعة لتوليد النصوص والأكواد مجاناً."
         AiEngine.OPENROUTER -> "محرك OpenRouter للوصول إلى أحدث الموديلات المجانية بمفتاح واحد."
-        else -> "محرك Mistral AI القوي والمجاني للبرمجة واللغة العربية مع مفتاح مستقل من console.mistral.ai."
+        else -> "محرك Cohere Command R القوي بالعربية والبرمجة مع مفتاح تجريبي مجاني بدون بطاقة بنكية من dashboard.cohere.com."
     }
 
     fun persistCurrentAndAnyEnteredKeys() {
         if (geminiKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.GEMINI, geminiKey)
         if (groqKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.GROQ, groqKey)
         if (openRouterKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.OPENROUTER, openRouterKey)
-        if (mistralKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.MISTRAL, mistralKey)
+        if (cohereKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.COHERE, cohereKey)
     }
 
     fun finishOnboarding() {
@@ -267,7 +267,7 @@ fun OnboardingScreen(
                                 AiEngine.GEMINI -> geminiKey = newVal
                                 AiEngine.GROQ -> groqKey = newVal
                                 AiEngine.OPENROUTER -> openRouterKey = newVal
-                                else -> mistralKey = newVal
+                                else -> cohereKey = newVal
                             }
                         },
                         label = { Text("مفتاح ${activeEngine.displayName}") },
@@ -290,7 +290,7 @@ fun OnboardingScreen(
                                                 AiEngine.GEMINI -> geminiKey = trimmed
                                                 AiEngine.GROQ -> groqKey = trimmed
                                                 AiEngine.OPENROUTER -> openRouterKey = trimmed
-                                                else -> mistralKey = trimmed
+                                                else -> cohereKey = trimmed
                                             }
                                         }
                                     },
