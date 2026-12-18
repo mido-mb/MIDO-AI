@@ -6,7 +6,9 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
+import com.example.data.cloud.KeyFile
 import com.example.data.cloud.UserKeysRepository
+import com.example.data.cloud.UserSettings
 import com.example.data.cloud.VaultCrypto
 import com.example.data.local.ChatDatabase
 import com.example.data.local.ConversationSummary
@@ -14,6 +16,9 @@ import com.example.data.local.MemoryEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.SecurePreferences
 import com.example.data.model.AiEngine
+import com.example.data.model.AppAccentColor
+import com.example.data.model.AppFontScale
+import com.example.data.model.AppThemeMode
 import com.example.data.model.CharacterExpression
 import com.example.data.model.CharacterState
 import com.example.data.model.ChatErrorType
@@ -42,6 +47,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -285,6 +292,7 @@ class ChatViewModel @JvmOverloads constructor(
             viewModelScope.launch {
                 syncAndRestoreKeysFromCloud(afterUpdate = localKeysClearedForUpdate)
             }
+            viewModelScope.launch { syncSettingsWithAccount() }
         }
         viewModelScope.launch {
             val latest = repository.getLatestConversation()
@@ -1871,6 +1879,63 @@ class ChatViewModel @JvmOverloads constructor(
         _vaultPrompt.value = null
     }
 
+    /**
+     * Settings follow the account the way keys do, minus the encryption:
+     * there's nothing secret in a stage size. Newer wins, so a reinstall
+     * restores and a phone already in use doesn't get rolled back.
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private suspend fun syncSettingsWithAccount() {
+        val uid = currentUserId ?: return
+        val repo = userKeysRepository ?: return
+        val prefs = securePreferences
+        repo.fetchSettings(uid).getOrNull()?.let { cloud ->
+            if (cloud.updatedAtMillis > prefs.settingsUpdatedAt()) {
+                prefs.applyCloudSettings(cloud.updatedAtMillis) {
+                    if (cloud.selectedEngine.isNotBlank()) setSelectedEngine(AiEngine.fromId(cloud.selectedEngine))
+                    setStageSizeRatio(cloud.stageSizeRatio.toFloat().coerceIn(0.2f, 0.8f))
+                    setCharacterAnimationEnabled(cloud.characterAnimationEnabled)
+                    setReduceMotionSetting(cloud.reduceMotion)
+                    setTemperature(cloud.temperature.toFloat().coerceIn(0f, 2f))
+                    setLanguageDialect(LanguageDialect.fromName(cloud.languageDialect))
+                    setDiscussionRounds(cloud.discussionRounds.toInt())
+                    listOf(
+                        AiEngine.GEMINI to cloud.geminiModel, AiEngine.GROQ to cloud.groqModel,
+                        AiEngine.OPENROUTER to cloud.openRouterModel, AiEngine.COHERE to cloud.cohereModel
+                    ).forEach { (e, m) -> if (m.isNotBlank()) setModelForEngine(e, m) }
+                    setThemeMode(AppThemeMode.fromName(cloud.themeMode))
+                    setAccentColor(AppAccentColor.fromName(cloud.accentColor))
+                    setFontScale(AppFontScale.fromName(cloud.fontScale))
+                }
+            }
+        }
+        // First run on an account with no settings yet: save what's here.
+        if (prefs.settingsUpdatedAt() == 0L) pushSettings(uid, repo)
+        prefs.settingsRevision.drop(1).debounce(800L).collect { pushSettings(uid, repo) }
+    }
+
+    private suspend fun pushSettings(uid: String, repo: UserKeysRepository) {
+        val p = securePreferences
+        repo.saveSettings(uid, UserSettings(
+            userId = uid,
+            selectedEngine = p.selectedEngine.value.id,
+            stageSizeRatio = p.stageSizeRatio.value.toDouble(),
+            characterAnimationEnabled = p.characterAnimationEnabled.value,
+            reduceMotion = p.reduceMotionSetting.value,
+            temperature = p.temperature.value.toDouble(),
+            languageDialect = p.languageDialect.value.name,
+            discussionRounds = p.discussionRounds.value.toLong(),
+            geminiModel = p.getModelForEngine(AiEngine.GEMINI),
+            groqModel = p.getModelForEngine(AiEngine.GROQ),
+            openRouterModel = p.getModelForEngine(AiEngine.OPENROUTER),
+            cohereModel = p.getModelForEngine(AiEngine.COHERE),
+            themeMode = p.themeMode.value.name,
+            accentColor = p.accentColor.value.name,
+            fontScale = p.fontScale.value.name,
+            updatedAtMillis = p.settingsUpdatedAt().takeIf { it > 0 } ?: System.currentTimeMillis()
+        ))
+    }
+
     fun saveAndSyncApiKey(engine: AiEngine, apiKey: String) {
         val trimmed = apiKey.trim()
         if (trimmed.isEmpty()) {
@@ -1960,6 +2025,27 @@ class ChatViewModel @JvmOverloads constructor(
             _accountCheckPending.value = false
             _vaultPrompt.value = VaultPrompt.Create
         }
+    }
+
+    /** Ciphertext only, made on this phone and never uploaded. Null if not
+     *  signed in, no keys yet, or the chosen code is too short. */
+    fun buildEncryptedKeyFile(code: String): String? {
+        if (currentUserId == null) return null
+        val keys = AiEngine.keyEntryEngines.mapNotNull { engine ->
+            securePreferences.getApiKey(engine)?.let { engine to it }
+        }.toMap()
+        return runCatching { KeyFile.export(keys, code) }.getOrNull()
+    }
+
+    /** Validates the whole file first, so a wrong code changes nothing.
+     *  Imported keys go through saveAndSyncApiKey, which re-encrypts them
+     *  with this person's own passphrase before anything reaches their
+     *  account (or asks them to set one). Returns how many landed. */
+    fun importEncryptedKeyFile(text: String, code: String): Int? {
+        if (currentUserId == null) return null
+        val keys = runCatching { KeyFile.import(text, code) }.getOrNull() ?: return null
+        keys.forEach { (engine, key) -> saveAndSyncApiKey(engine, key) }
+        return keys.size
     }
 
     fun manualRestoreKeysFromCloud() {

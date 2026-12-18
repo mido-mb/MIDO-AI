@@ -199,6 +199,24 @@ class SecurePreferences(
     )
     val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
 
+    // Bumped on every local settings change so the ViewModel can push one
+    // debounced copy to the signed-in account. Applying cloud settings
+    // doesn't bump it, or a restore would echo straight back up.
+    private val _settingsRevision = MutableStateFlow(0L)
+    val settingsRevision: StateFlow<Long> = _settingsRevision.asStateFlow()
+    @Volatile private var applyingCloudSettings = false
+    fun settingsUpdatedAt(): Long = settingsPrefs.getLong(KEY_SETTINGS_UPDATED_AT, 0L)
+    private fun touchSettings() {
+        if (applyingCloudSettings) return
+        settingsPrefs.edit().putLong(KEY_SETTINGS_UPDATED_AT, System.currentTimeMillis()).apply()
+        _settingsRevision.value += 1
+    }
+    fun applyCloudSettings(updatedAt: Long, block: SecurePreferences.() -> Unit) {
+        applyingCloudSettings = true
+        try { block() } finally { applyingCloudSettings = false }
+        settingsPrefs.edit().putLong(KEY_SETTINGS_UPDATED_AT, updatedAt).apply()
+    }
+
     init {
         migrateRetiredDefaultModels()
     }
@@ -221,52 +239,62 @@ class SecurePreferences(
     fun setSelectedEngine(engine: AiEngine) {
         _selectedEngine.value = engine
         settingsPrefs.edit().putString(KEY_SELECTED_ENGINE, engine.id).apply()
+        touchSettings()
     }
 
     fun setStageSizeRatio(ratio: Float) {
         _stageSizeRatio.value = ratio
         settingsPrefs.edit().putFloat(KEY_STAGE_SIZE_RATIO, ratio).apply()
+        touchSettings()
     }
 
     fun setCharacterAnimationEnabled(enabled: Boolean) {
         _characterAnimationEnabled.value = enabled
         settingsPrefs.edit().putBoolean(KEY_CHAR_ANIMATION, enabled).apply()
+        touchSettings()
     }
 
     fun setReduceMotionSetting(reduce: Boolean) {
         _reduceMotionSetting.value = reduce
         settingsPrefs.edit().putBoolean(KEY_REDUCE_MOTION, reduce).apply()
+        touchSettings()
     }
 
     fun setTemperature(temp: Float) {
         _temperature.value = temp
         settingsPrefs.edit().putFloat(KEY_TEMPERATURE, temp).apply()
+        touchSettings()
     }
 
     fun setLanguageDialect(dialect: LanguageDialect) {
         _languageDialect.value = dialect
         settingsPrefs.edit().putString(KEY_DIALECT, dialect.name).apply()
+        touchSettings()
     }
 
     fun setDiscussionRounds(rounds: Int) {
         val clamped = rounds.coerceIn(MIN_DISCUSSION_ROUNDS, MAX_DISCUSSION_ROUNDS)
         _discussionRounds.value = clamped
         settingsPrefs.edit().putInt(KEY_DISCUSSION_ROUNDS, clamped).apply()
+        touchSettings()
     }
 
     fun setThemeMode(mode: AppThemeMode) {
         _themeMode.value = mode
         settingsPrefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        touchSettings()
     }
 
     fun setAccentColor(accent: AppAccentColor) {
         _accentColor.value = accent
         settingsPrefs.edit().putString(KEY_ACCENT_COLOR, accent.name).apply()
+        touchSettings()
     }
 
     fun setFontScale(scale: AppFontScale) {
         _fontScale.value = scale
         settingsPrefs.edit().putString(KEY_FONT_SCALE, scale.name).apply()
+        touchSettings()
     }
 
     fun setModelForEngine(engine: AiEngine, modelId: String) {
@@ -287,8 +315,9 @@ class SecurePreferences(
                 _cohereModel.value = modelId
                 settingsPrefs.edit().putString(KEY_COHERE_MODEL, modelId).apply()
             }
-            AiEngine.GROUP -> {}
+            AiEngine.GROUP -> return
         }
+        touchSettings()
     }
 
     /**
@@ -587,6 +616,7 @@ class SecurePreferences(
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
         private const val KEY_VAULT_PASSPHRASE = "enc_vault_passphrase"
+        private const val KEY_SETTINGS_UPDATED_AT = "settings_updated_at"
         private const val KEY_VAULT_PROMPT_DECLINED = "vault_prompt_declined"
 
         const val MIN_DISCUSSION_ROUNDS = 0
