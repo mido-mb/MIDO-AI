@@ -410,9 +410,7 @@ class SecurePreferences(
     }
 
     /**
-     * When a newer app versionCode is installed, clears local encrypted API keys (and the
-     * AndroidKeyStore master key) so stale local credentials never conflict after an update.
-     * The user's keys remain safely backed up in their Google account and restore automatically.
+     * Records the installed versionCode. Local keys survive updates.
      */
     fun checkAndHandleAppUpdate(currentVersionCode: Int): Boolean {
         val lastSeen = settingsPrefs.getInt(KEY_LAST_SEEN_VERSION_CODE, -1)
@@ -420,14 +418,45 @@ class SecurePreferences(
             settingsPrefs.edit().putInt(KEY_LAST_SEEN_VERSION_CODE, currentVersionCode).apply()
             return false
         }
-        return if (currentVersionCode > lastSeen) {
-            clearApiKeysOnly()
+        // An update keeps the app's data when the signature is stable, so the
+        // keys and the vault passphrase stay put. Wiping them here only forced
+        // a cloud restore, and it lost everything for anyone who had skipped
+        // cloud backup.
+        if (currentVersionCode != lastSeen) {
             settingsPrefs.edit().putInt(KEY_LAST_SEEN_VERSION_CODE, currentVersionCode).apply()
-            true
-        } else {
-            false
         }
+        return false
     }
+
+    /**
+     * The vault passphrase, kept only on this phone under the Android Keystore
+     * key so the owner isn't asked for it at every launch. It is never uploaded,
+     * and clearApiKeysOnly() wipes it, so signing out leaves nothing of the
+     * previous person behind. After a reinstall it's gone, which is exactly
+     * when the app asks for it again.
+     */
+    fun getVaultPassphrase(): String? =
+        securePrefs.getString(KEY_VAULT_PASSPHRASE, null)
+            ?.let { runCatching { keyCipher.decrypt(it) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+
+    fun saveVaultPassphrase(passphrase: String) {
+        securePrefs.edit().putString(KEY_VAULT_PASSPHRASE, keyCipher.encrypt(passphrase)).apply()
+    }
+
+    fun clearVaultPassphrase() {
+        securePrefs.edit().remove(KEY_VAULT_PASSPHRASE).apply()
+    }
+
+    /**
+     * The owner said "not now" to the passphrase. Remembered on disk, not just
+     * for the session, or every launch would ask again. A manual sync from
+     * settings clears it, and signing out clears it so the next person on
+     * this phone gets their own clean first setup.
+     */
+    var vaultPromptDeclined: Boolean
+        get() = settingsPrefs.getBoolean(KEY_VAULT_PROMPT_DECLINED, false)
+        set(value) { settingsPrefs.edit().putBoolean(KEY_VAULT_PROMPT_DECLINED, value).apply() }
 
     fun clearAll() {
         securePrefs.edit().clear().apply()
@@ -557,6 +586,8 @@ class SecurePreferences(
         private const val KEY_DISCUSSION_ROUNDS = "discussion_rounds"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
+        private const val KEY_VAULT_PASSPHRASE = "enc_vault_passphrase"
+        private const val KEY_VAULT_PROMPT_DECLINED = "vault_prompt_declined"
 
         const val MIN_DISCUSSION_ROUNDS = 0
         const val MAX_DISCUSSION_ROUNDS = 2

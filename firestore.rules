@@ -27,7 +27,7 @@ service cloud.firestore {
     }
 
     function isValidOptionalApiKey(data, fieldName) {
-      return !(fieldName in data) || (data[fieldName] is string && data[fieldName].size() <= 512);
+      return !(fieldName in data) || (data[fieldName] is string && data[fieldName].size() <= 1024);
     }
 
     function isValidApiKeyVault(data) {

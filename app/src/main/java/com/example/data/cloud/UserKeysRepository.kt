@@ -37,6 +37,7 @@ data class ApiKeyVault(
         AiEngine.GROUP -> null
     }?.trim()?.takeIf { it.isNotEmpty() }
 
+    /** Raw stored values, still encrypted. Callers decrypt with VaultCrypto. */
     fun toNonBlankMap(): Map<AiEngine, String> = buildMap {
         AiEngine.keyEntryEngines.forEach { engine ->
             keyFor(engine)?.let { put(engine, it) }
@@ -99,12 +100,17 @@ class UserKeysRepository(
         }
     }
 
-    suspend fun saveKey(userId: String, engine: AiEngine, apiKey: String): Result<Unit> {
+    suspend fun saveKey(userId: String, engine: AiEngine, apiKey: String, crypto: VaultCrypto? = null): Result<Unit> {
         if (engine == AiEngine.GROUP) return Result.success(Unit)
         val docPath = "users/$userId/api_keys/$VAULT_ID"
         return try {
             requireOwner(userId)
-            val sanitized = sanitizeKey(apiKey)
+            // Keys only ever leave the phone encrypted. Clearing needs no passphrase.
+            val sanitized = sanitizeKey(apiKey).let { plain ->
+                if (plain.isEmpty()) "" else requireNotNull(crypto) {
+                    "Refusing to upload an API key without vault encryption."
+                }.encrypt(plain)
+            }
             val field = fieldNameFor(engine)
             val ref = vaultRef(userId)
             val existing = ref.get().await()
@@ -133,7 +139,7 @@ class UserKeysRepository(
         }
     }
 
-    suspend fun saveAllKeys(userId: String, keys: Map<AiEngine, String>): Result<Unit> {
+    suspend fun saveAllKeys(userId: String, keys: Map<AiEngine, String>, crypto: VaultCrypto): Result<Unit> {
         val docPath = "users/$userId/api_keys/$VAULT_ID"
         return try {
             requireOwner(userId)
@@ -142,7 +148,7 @@ class UserKeysRepository(
                 AiEngine.keyEntryEngines.forEach { engine ->
                     val value = keys[engine]
                     if (value != null) {
-                        put(fieldNameFor(engine), sanitizeKey(value))
+                        put(fieldNameFor(engine), crypto.encrypt(sanitizeKey(value)))
                     }
                 }
             }

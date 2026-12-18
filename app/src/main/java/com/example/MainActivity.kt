@@ -7,7 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +52,7 @@ import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.UpdateScreen
+import com.example.ui.screens.VaultPassphraseDialog
 import com.example.ui.screens.WelcomeHelloOverlay
 import com.example.ui.theme.MidoTheme
 import com.google.firebase.Firebase
@@ -67,8 +75,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
 
-        // When a newer app versionCode is installed, clear local encrypted API keys immediately
-        // to avoid stale keystore/key conflicts; keys remain safely backed up in the user's Google account.
+        // Records the installed version only. Keys and the passphrase survive
+        // updates, so nobody enters anything again after one.
         val localKeysClearedForUpdate = SecurePreferences(applicationContext)
             .checkAndHandleAppUpdate(UpdateManager(applicationContext).getCurrentVersionCode())
 
@@ -190,13 +198,40 @@ private fun AuthenticatedAppContent(
     showWelcomeOverlay: Boolean
 ) {
     val hasCompletedOnboarding by chatViewModel.hasCompletedOnboarding.collectAsStateWithLifecycle()
+    val vaultPrompt by chatViewModel.vaultPrompt.collectAsStateWithLifecycle()
+    val accountCheckPending by chatViewModel.accountCheckPending.collectAsStateWithLifecycle()
     val updateState by chatViewModel.updateState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     var autoPresentedUpdateVersion by remember { mutableIntStateOf(-1) }
 
-    val startDestination = remember {
-        if (hasCompletedOnboarding) ROUTE_CHAT else ROUTE_ONBOARDING
+
+    // First setup on this phone waits for one cloud check. Without it a
+    // reinstall flashed the key wizard before the unlock dialog arrived,
+    // and someone who already entered their keys once was asked again.
+    // A phone that's already set up never waits here, online or not.
+    if (!hasCompletedOnboarding && (accountCheckPending || vaultPrompt != null)) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(24.dp)
+            ) {
+                if (vaultPrompt == null) CircularProgressIndicator()
+                Text("نشوفو حسابك... إذا مفاتيحك محفوظة، ما تعاودش تدخلها.")
+            }
+        }
+        vaultPrompt?.let { prompt ->
+            VaultPassphraseDialog(
+                prompt = prompt,
+                onSubmit = { chatViewModel.submitVaultPassphrase(it) },
+                onSkip = { chatViewModel.skipVaultPrompt() },
+                onForgot = { chatViewModel.resetVaultAfterForgottenPassphrase() }
+            )
+        }
+        return
     }
+    // Read after the account check, so restored keys land in the chat.
+    val startDestination = if (hasCompletedOnboarding) ROUTE_CHAT else ROUTE_ONBOARDING
 
     // Automatically show UpdateScreen only when a truly newer version is available
     LaunchedEffect(updateState, showWelcomeOverlay, hasCompletedOnboarding) {
@@ -273,5 +308,13 @@ private fun AuthenticatedAppContent(
                 onDismiss = { navController.popBackStack() }
             )
         }
+    }
+    vaultPrompt?.let { prompt ->
+        VaultPassphraseDialog(
+            prompt = prompt,
+            onSubmit = { chatViewModel.submitVaultPassphrase(it) },
+            onSkip = { chatViewModel.skipVaultPrompt() },
+            onForgot = { chatViewModel.resetVaultAfterForgottenPassphrase() }
+        )
     }
 }

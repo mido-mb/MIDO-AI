@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import com.example.data.cloud.UserKeysRepository
+import com.example.data.cloud.VaultCrypto
 import com.example.data.local.ChatDatabase
 import com.example.data.local.ConversationSummary
 import com.example.data.local.MemoryEntity
@@ -63,6 +64,14 @@ sealed interface AccountSyncState {
     data class Error(val message: String) : AccountSyncState
 }
 
+/** What the app needs from the owner before cloud keys can move either way. */
+sealed interface VaultPrompt {
+    /** No passphrase yet. Keys stay on this phone until one is set. */
+    data object Create : VaultPrompt
+    /** Encrypted keys exist in the account; only the passphrase opens them. */
+    data class Unlock(val wrongPassphrase: Boolean = false) : VaultPrompt
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel @JvmOverloads constructor(
     application: Application,
@@ -101,6 +110,23 @@ class ChatViewModel @JvmOverloads constructor(
 
     private val _accountSyncState = MutableStateFlow<AccountSyncState>(AccountSyncState.Idle)
     val accountSyncState: StateFlow<AccountSyncState> = _accountSyncState.asStateFlow()
+
+    private val _vaultPrompt = MutableStateFlow<VaultPrompt?>(null)
+    val vaultPrompt: StateFlow<VaultPrompt?> = _vaultPrompt.asStateFlow()
+    // True until the first cloud check for this person settles. Only the
+    // first setup waits on it, so a reinstall asks for the passphrase
+    // instead of flashing the key wizard; a set-up phone opens straight in.
+    private val _accountCheckPending = MutableStateFlow(
+        currentUserId != null && userKeysRepository != null
+    )
+    val accountCheckPending: StateFlow<Boolean> = _accountCheckPending.asStateFlow()
+
+    /** Keys exist but nothing can encrypt them for the account yet. */
+    fun needsVaultPassphrase(): Boolean =
+        currentUserId != null && userKeysRepository != null && vaultCrypto() == null
+
+    private fun vaultCrypto(): VaultCrypto? =
+        securePreferences.getVaultPassphrase()?.let { VaultCrypto(it.toCharArray()) }
 
     // Currently speaking engine (for character hoodie and accent on stage in Group Chat)
     private val _activeSpeakingEngine = MutableStateFlow(AiEngine.GEMINI)
@@ -1826,16 +1852,23 @@ class ChatViewModel @JvmOverloads constructor(
     }
 
     fun prepareForManualUpdate() {
-        // Clear local encrypted API keys before manual uninstall/reinstall so there are no stale conflicts.
-        // The cloud vault in Firestore remains untouched and restores when the user signs back in.
+        // Nothing is wiped here. If the owner cancels the install, their keys
+        // are still on the phone; if they do reinstall, the encrypted cloud
+        // vault brings them back once they enter their passphrase.
         stopAllWork()
-        securePreferences.clearApiKeysOnly()
     }
 
     fun clearLocalSessionOnSignOut() {
         stopAllWork()
         voiceInputManager.stopListening()
+        // Keys and passphrase go, and so does "setup done". Otherwise the
+        // next person signing in on this phone lands in an empty chat with
+        // no key entry at all. The same person coming back just signs in
+        // and unlocks; their cloud keys skip the wizard on their own.
         securePreferences.clearApiKeysOnly()
+        securePreferences.vaultPromptDeclined = false
+        securePreferences.setOnboardingCompleted(false)
+        _vaultPrompt.value = null
     }
 
     fun saveAndSyncApiKey(engine: AiEngine, apiKey: String) {
@@ -1847,9 +1880,19 @@ class ChatViewModel @JvmOverloads constructor(
         securePreferences.saveApiKey(engine, trimmed)
         val uid = currentUserId ?: return
         val repo = userKeysRepository ?: return
+        val crypto = vaultCrypto()
+        if (crypto == null) {
+            // Local only until the owner sets a passphrase. Never upload plain.
+            // During first setup the wizard asks as its last step, so a dialog
+            // mustn't pop up in the middle of entering keys.
+            if (!securePreferences.vaultPromptDeclined && hasCompletedOnboarding.value) {
+                _vaultPrompt.value = VaultPrompt.Create
+            }
+            return
+        }
         viewModelScope.launch {
             _accountSyncState.value = AccountSyncState.Syncing
-            val result = repo.saveKey(uid, engine, trimmed)
+            val result = repo.saveKey(uid, engine, trimmed, crypto)
             _accountSyncState.value = if (result.isSuccess) {
                 AccountSyncState.Saved
             } else {
@@ -1889,13 +1932,54 @@ class ChatViewModel @JvmOverloads constructor(
         }
     }
 
+    fun submitVaultPassphrase(passphrase: String) {
+        _accountCheckPending.value = true
+        securePreferences.saveVaultPassphrase(passphrase)
+        _vaultPrompt.value = null
+        securePreferences.vaultPromptDeclined = false
+        viewModelScope.launch { syncAndRestoreKeysFromCloud(afterUpdate = false) }
+    }
+
+    fun skipVaultPrompt() {
+        _vaultPrompt.value = null
+        securePreferences.vaultPromptDeclined = true
+        _accountSyncState.value = AccountSyncState.Idle
+    }
+
+    /** Forgotten passphrase: the encrypted cloud copy can't be opened by anyone,
+     *  so it goes, and the owner enters their keys again under a new passphrase. */
+    fun resetVaultAfterForgottenPassphrase() {
+        val uid = currentUserId ?: return
+        val repo = userKeysRepository ?: return
+        securePreferences.clearVaultPassphrase()
+        securePreferences.vaultPromptDeclined = false
+        _vaultPrompt.value = null
+        _accountCheckPending.value = true
+        viewModelScope.launch {
+            repo.clearAllKeys(uid)
+            _accountCheckPending.value = false
+            _vaultPrompt.value = VaultPrompt.Create
+        }
+    }
+
     fun manualRestoreKeysFromCloud() {
+        securePreferences.vaultPromptDeclined = false
         viewModelScope.launch {
             syncAndRestoreKeysFromCloud(afterUpdate = false)
         }
     }
 
     private suspend fun syncAndRestoreKeysFromCloud(afterUpdate: Boolean) {
+        try {
+            syncAndRestoreKeys(afterUpdate)
+        } finally {
+            // Whatever happened, the first setup must not wait forever:
+            // offline still reaches the key wizard.
+            _accountCheckPending.value = false
+        }
+    }
+
+    private suspend fun syncAndRestoreKeys(afterUpdate: Boolean) {
         val uid = currentUserId ?: return
         val repo = userKeysRepository ?: return
         _accountSyncState.value = AccountSyncState.Syncing
@@ -1904,7 +1988,33 @@ class ChatViewModel @JvmOverloads constructor(
             _accountSyncState.value = AccountSyncState.Error("تعذّر استرجاع المفاتيح من حسابك. تحقق من الاتصال.")
             return
         }
-        val cloudKeys = fetchResult.getOrNull()?.toNonBlankMap().orEmpty()
+        val rawCloud = fetchResult.getOrNull()?.toNonBlankMap().orEmpty()
+        val crypto = vaultCrypto()
+        val hasEncrypted = rawCloud.values.any { VaultCrypto.isEncrypted(it) }
+        if (crypto == null) {
+            // Encrypted keys need the owner's passphrase. Legacy plain keys or
+            // local-only keys need one created before anything is uploaded.
+            val hasLocal = AiEngine.keyEntryEngines.any {
+                !securePreferences.getApiKey(it).isNullOrBlank()
+            }
+            if (!securePreferences.vaultPromptDeclined && (rawCloud.isNotEmpty() || hasLocal)) {
+                _vaultPrompt.value =
+                    if (hasEncrypted) VaultPrompt.Unlock() else VaultPrompt.Create
+            }
+            _accountSyncState.value = AccountSyncState.Idle
+            return
+        }
+        val cloudKeys = try {
+            rawCloud.mapValues { (_, v) ->
+                if (VaultCrypto.isEncrypted(v)) crypto.decrypt(v) else v
+            }
+        } catch (e: Exception) {
+            // GCM tag mismatch: wrong passphrase. Forget it and ask again.
+            securePreferences.clearVaultPassphrase()
+            _vaultPrompt.value = VaultPrompt.Unlock(wrongPassphrase = true)
+            _accountSyncState.value = AccountSyncState.Idle
+            return
+        }
         var restoredCount = 0
         cloudKeys.forEach { (engine, key) ->
             if (securePreferences.getApiKey(engine) != key) {
@@ -1920,13 +2030,16 @@ class ChatViewModel @JvmOverloads constructor(
         val missingInCloud = buildMap<AiEngine, String> {
             AiEngine.keyEntryEngines.forEach { engine ->
                 val localKey = securePreferences.getApiKey(engine)
-                if (!localKey.isNullOrBlank() && cloudKeys[engine].isNullOrBlank()) {
+                if (!localKey.isNullOrBlank() &&
+                    (cloudKeys[engine].isNullOrBlank() ||
+                        rawCloud[engine]?.let { !VaultCrypto.isEncrypted(it) } == true)
+                ) {
                     put(engine, localKey)
                 }
             }
         }
         if (missingInCloud.isNotEmpty()) {
-            val saveRes = repo.saveAllKeys(uid, missingInCloud)
+            val saveRes = repo.saveAllKeys(uid, missingInCloud, crypto)
             _accountSyncState.value = if (saveRes.isSuccess) {
                 if (restoredCount > 0) AccountSyncState.Restored(restoredCount, afterUpdate) else AccountSyncState.Saved
             } else {

@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "623451271808",
+    "project_id": "gen-lang-client-0502526601",
+    "storage_bucket": "gen-lang-client-0502526601.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:623451271808:android:b8c1880eec572ccdcdec65",
+        "android_client_info": {
+          "package_name": "com.aistudio.rafiqchat.kxmpzq"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "623451271808-6irddmr0800qi0gmt4kc6e7bt2p42188.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.rafiqchat.kxmpzq",
+            "certificate_hash": "8f255ac1a7f44e11435d2dcb641aeee871881acd"
+          }
+        },
+        {
+          "client_id": "623451271808-cnglcdtfcourd1u0hmd47o5b94ig5bfn.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.rafiqchat.kxmpzq",
+            "certificate_hash": "12753b0179a81c35c75b00749faeefacaf205912"
+          }
+        },
+        {
+          "client_id": "623451271808-up9ai6581u51hjsgtl18onck6pe9bna4.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC9gm5HdyNXPQokwKHEOqnq9lY-YLQMdwk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "623451271808-up9ai6581u51hjsgtl18onck6pe9bna4.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
