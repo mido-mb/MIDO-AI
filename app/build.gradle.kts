@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.rafiqchat.kxmpzq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 7
-    versionName = "2.5"
+    versionCode = 10
+    versionName = "10.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

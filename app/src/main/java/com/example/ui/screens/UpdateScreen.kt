@@ -41,8 +41,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,9 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.update.UpdateUiState
 import com.example.ui.ChatViewModel
-import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.LocalMidoPalette
-import com.example.ui.theme.NavyText
 
 @Composable
 fun UpdateScreen(
@@ -70,6 +72,17 @@ fun UpdateScreen(
 ) {
     val palette = LocalMidoPalette.current
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.updateManager.refreshInstallPermissionState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val currentVersionName = remember { viewModel.updateManager.getCurrentVersionName() }
     val currentVersionCode = remember { viewModel.updateManager.getCurrentVersionCode() }
@@ -112,7 +125,7 @@ fun UpdateScreen(
                         )
                     } else {
                         Brush.verticalGradient(
-                            colors = listOf(BrandBlue, BrandBlue.copy(alpha = 0.88f))
+                            colors = listOf(palette.stageBlue, palette.stageBlue.copy(alpha = 0.88f))
                         )
                     }
                 )
@@ -230,7 +243,7 @@ fun UpdateScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CircularProgressIndicator(
-                                color = BrandBlue,
+                                color = palette.stageBlue,
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.5.dp
                             )
@@ -248,7 +261,7 @@ fun UpdateScreen(
                     Surface(
                         color = palette.surface1,
                         shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, palette.stageBlue.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -264,7 +277,7 @@ fun UpdateScreen(
                                     text = "النسخة الجديدة: \u2066v${info.versionName} (${info.versionCode})\u2069",
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.Bold,
-                                        color = BrandBlue
+                                        color = palette.stageBlue
                                     )
                                 )
                                 if (info.mandatory) {
@@ -300,8 +313,8 @@ fun UpdateScreen(
                     Button(
                         onClick = { viewModel.downloadUpdate(info) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = BrandBlue,
-                            contentColor = NavyText
+                            containerColor = palette.stageBlue,
+                            contentColor = palette.onPrimary
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -347,14 +360,14 @@ fun UpdateScreen(
                                     "جارٍ تحميل التحديث..."
                                 },
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    color = BrandBlue,
+                                    color = palette.stageBlue,
                                     fontWeight = FontWeight.Bold
                                 )
                             )
                             if (state.progressPercent >= 0) {
                                 LinearProgressIndicator(
                                     progress = { state.progressPercent / 100f },
-                                    color = BrandBlue,
+                                    color = palette.stageBlue,
                                     trackColor = palette.surface2,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -364,7 +377,7 @@ fun UpdateScreen(
                                 )
                             } else {
                                 LinearProgressIndicator(
-                                    color = BrandBlue,
+                                    color = palette.stageBlue,
                                     trackColor = palette.surface2,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -392,7 +405,7 @@ fun UpdateScreen(
                     Surface(
                         color = palette.surface1,
                         shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, palette.stageBlue.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -414,8 +427,8 @@ fun UpdateScreen(
                             Button(
                                 onClick = { viewModel.updateManager.installApk(state.apkFile) },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = BrandBlue,
-                                    contentColor = NavyText
+                                    containerColor = palette.stageBlue,
+                                    contentColor = palette.onPrimary
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -452,8 +465,8 @@ fun UpdateScreen(
                         Button(
                             onClick = { viewModel.downloadUpdate(retryInfo) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = BrandBlue,
-                                contentColor = NavyText
+                                containerColor = palette.stageBlue,
+                                contentColor = palette.onPrimary
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()

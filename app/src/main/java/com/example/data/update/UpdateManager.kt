@@ -98,6 +98,16 @@ class UpdateManager(private val context: Context) {
         }
     }
 
+    fun refreshInstallPermissionState() {
+        val current = _uiState.value
+        if (current is UpdateUiState.DownloadReady) {
+            val needsPermission = !canRequestPackageInstalls()
+            if (current.needsInstallPermission != needsPermission) {
+                _uiState.value = current.copy(needsInstallPermission = needsPermission)
+            }
+        }
+    }
+
     private fun packageInfoVersionCode(packageInfo: PackageInfo): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             packageInfo.longVersionCode.toInt()

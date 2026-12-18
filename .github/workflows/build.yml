@@ -72,8 +72,13 @@ jobs:
         run: |
           APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
           test -n "$APK"
+          VERSION_CODE=$(python3 -c "import re; s=open('app/build.gradle.kts',encoding='utf-8').read(); print(int(re.search(r'versionCode\s*=\s*(\d+)', s).group(1)))")
+          VERSIONED_APK="MidoAI-v${VERSION_CODE}.apk"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSIONED_APK=$VERSIONED_APK" >> "$GITHUB_ENV"
           cp "$APK" MidoAI.apk
-          SHA256=$(sha256sum MidoAI.apk | awk '{print $1}')
+          cp "$APK" "$VERSIONED_APK"
+          SHA256=$(sha256sum "$VERSIONED_APK" | awk '{print $1}')
           export APK_SHA256="$SHA256"
           python3 - <<'PY'
           import json, os, re
@@ -85,7 +90,7 @@ jobs:
           data = {
               "versionCode": code,
               "versionName": name,
-              "apkUrl": f"https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk?v={code}",
+              "apkUrl": f"https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v{code}.apk",
               "apkSha256": os.environ.get('APK_SHA256', ''),
               "changelog": changelog.replace('[mandatory]', '').strip(),
               "mandatory": '[mandatory]' in changelog,
@@ -100,9 +105,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view apk-latest >/dev/null 2>&1; then
-            gh release upload apk-latest MidoAI.apk --clobber
+            gh release upload apk-latest MidoAI.apk "$VERSIONED_APK" --clobber
           else
-            gh release create apk-latest MidoAI.apk --title "MIDO AI" --notes "Latest MIDO AI APK"
+            gh release create apk-latest MidoAI.apk "$VERSIONED_APK" --title "MIDO AI" --notes "Latest MIDO AI APK"
           fi
 
       - name: Commit version.json without retriggering
@@ -111,14 +116,20 @@ jobs:
           cp version.json /tmp/version.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout main
-          git pull --ff-only origin main || true
-          cp /tmp/version.json version.json
-          git add version.json
-          if git diff --cached --quiet; then
-            echo "No metadata changes"
-          else
-            git commit -m "chore: publish version.json [skip ci]"
-            git push origin main
-          fi
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B main origin/main
+            cp /tmp/version.json version.json
+            git add version.json
+            if git diff --cached --quiet; then
+              echo "No metadata changes"
+              break
+            fi
+            git commit -m "chore: publish version.json v${VERSION_CODE} [skip ci]"
+            if git push origin main; then
+              echo "Published version.json for v${VERSION_CODE}"
+              break
+            fi
+            echo "Push conflict on attempt $attempt, retrying..."
+            sleep 2
+          done
