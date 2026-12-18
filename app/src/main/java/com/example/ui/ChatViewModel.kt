@@ -13,8 +13,10 @@ import com.example.data.local.MessageEntity
 import com.example.data.local.SecurePreferences
 import com.example.data.model.AiEngine
 import com.example.data.model.CharacterExpression
+import com.example.data.model.CharacterState
 import com.example.data.model.ChatErrorType
 import com.example.data.model.ChatMode
+import com.example.data.model.EngineActivity
 import com.example.data.model.LanguageDialect
 import com.example.data.remote.GeminiStreamingClient
 import com.example.data.remote.OpenAiCompatibleStreamingClient
@@ -26,16 +28,25 @@ import com.example.data.update.UpdateUiState
 import com.example.ui.voice.VoiceInputManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 data class QuotaFailoverPrompt(
@@ -172,12 +183,56 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     val dailyTokens: StateFlow<Int> = securePreferences.dailyTokens
 
-    private var streamJob: Job? = null
-    private var streamGeneration = 0
     private var tapReactionJob: Job? = null
-    private var slowWaitingJob: Job? = null
+
+    // Per-engine work registries. These sit above init on purpose: the
+    // collectors in init run on Main.immediate and would otherwise read
+    // them before Kotlin had initialised them.
+    private val engineWork = mutableMapOf<AiEngine, EngineWork>()
+    private val engineJobs = mutableMapOf<AiEngine, Job>()
+    private val engineErrors = mutableMapOf<AiEngine, Pair<ChatErrorType, Long>>()
+    private val engineErrorJobs = mutableMapOf<AiEngine, Job>()
+    private val engineLaughs = mutableMapOf<AiEngine, Long>()
+    private val engineLaughJobs = mutableMapOf<AiEngine, Job>()
+    private val chatQueues = mutableMapOf<AiEngine, MutableList<ChatRequest>>()
+    private val discussionQueue = mutableListOf<DiscussionRequest>()
+    private var discussionJob: Job? = null
+    private var discussionConversationId: Long? = null
+    private var typingJob: Job? = null
+    private val conversationMutex = Mutex()
+
+    private val _isDiscussionRunning = MutableStateFlow(false)
+    val isDiscussionRunning: StateFlow<Boolean> = _isDiscussionRunning.asStateFlow()
+
+    private val _isTyping = MutableStateFlow(false)
+    val isTyping: StateFlow<Boolean> = _isTyping.asStateFlow()
+
+    private val _engineActivities = MutableStateFlow(
+        AiEngine.individualEngines.associateWith { EngineActivity() }
+    )
+    /** What each character is actually doing, resolved per engine. */
+    val engineActivities: StateFlow<Map<AiEngine, EngineActivity>> =
+        _engineActivities.asStateFlow()
+
+    /** «كملو النقاش» is offered only once an exchange exists and nothing is discussing. */
+    val canContinueDiscussion: StateFlow<Boolean> = combine(
+        messages,
+        _isDiscussionRunning,
+        selectedEngine
+    ) { currentMessages, running, engine ->
+        engine == AiEngine.GROUP && !running &&
+            currentMessages.any { it.role == ChatRepository.ROLE_USER } &&
+            currentMessages.any {
+                it.role == ChatRepository.ROLE_MODEL && it.content.isNotBlank()
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     init {
+        markStaleStreamingMessages()
+        // Listening follows the microphone and whichever chat is open, so the
+        // per-engine states need a nudge when either changes.
+        viewModelScope.launch { isVoiceListening.collect { refreshActivities() } }
+        viewModelScope.launch { selectedEngine.collect { refreshActivities() } }
         viewModelScope.launch {
             updateManager.checkForUpdates(isManualCheck = false)
         }
@@ -211,8 +266,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Listening starts on the first keystroke and stays there. It only eases
+     * back after a few seconds without one, or when the composer empties or
+     * the message sends, so the clip never flickers per keystroke.
+     */
     fun onComposerTextChanged(text: String) {
         _composerText.value = text
+        typingJob?.cancel()
+        typingJob = null
+        if (text.isBlank()) {
+            if (_isTyping.value) {
+                _isTyping.value = false
+                refreshActivities()
+            }
+            return
+        }
+        if (!_isTyping.value) {
+            _isTyping.value = true
+            refreshActivities()
+        }
+        typingJob = viewModelScope.launch {
+            delay(TYPING_IDLE_MS)
+            _isTyping.value = false
+            refreshActivities()
+        }
     }
 
     fun onModeSelected(mode: ChatMode) {
@@ -235,7 +313,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun askEngineDirectly(engine: AiEngine) {
-        if (selectedEngine.value != AiEngine.GROUP || _isStreaming.value) return
+        if (selectedEngine.value != AiEngine.GROUP) return
         val question = messages.value.lastOrNull { it.role == ChatRepository.ROLE_USER }
             ?.content
             .orEmpty()
@@ -244,7 +322,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onEngineSelected(engine: AiEngine) {
         if (selectedEngine.value == engine) return
-        stopStreaming()
+        // Background tasks and discussions keep running when Mido moves on;
+        // their results land in the chat they belong to.
         securePreferences.setSelectedEngine(engine)
         _activeSpeakingEngine.value = if (engine == AiEngine.GROUP) AiEngine.GEMINI else engine
         _currentConversationId.value = null
@@ -258,7 +337,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         securePreferences.setStageSizeRatio(ratio)
     }
 
-    fun onCharacterTapped() {
+    fun onCharacterTapped(engine: AiEngine? = null) {
+        triggerLaugh(
+            engine?.takeIf { it.isSingleEngine }
+                ?: selectedEngine.value.takeIf { it.isSingleEngine }
+                ?: _activeSpeakingEngine.value
+        )
         tapReactionJob?.cancel()
         tapReactionJob = viewModelScope.launch {
             _isTapHappy.value = true
@@ -444,7 +528,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewChat() {
-        stopStreaming()
         _currentConversationId.value = null
         _lastErrorType.value = null
         _pendingImagePath.value = null
@@ -453,7 +536,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectConversation(conversationId: Long) {
-        stopStreaming()
         _lastErrorType.value = null
         _currentConversationId.value = conversationId
         _groupRoundInfo.value = null
@@ -473,8 +555,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteConversation(conversationId: Long) {
         viewModelScope.launch {
+            cancelWorkInConversation(conversationId)
             if (_currentConversationId.value == conversationId) {
-                stopStreaming()
                 _currentConversationId.value = null
                 _lastErrorType.value = null
                 _groupRoundInfo.value = null
@@ -484,8 +566,222 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // Per-engine activity
+    //
+    // There used to be one streamJob and one _isStreaming boolean for the
+    // whole app, and sendMessage returned immediately while it was set, so a
+    // message typed while an engine answered was silently dropped. Now each
+    // engine claims itself in [engineWork] before its coroutine starts, which
+    // is also what makes the conflict order hold by construction: an engine
+    // can only hold one piece of work at a time, so its own assigned task can
+    // never compete with a discussion turn. The discussion checks the claim
+    // when the turn arrives and the busy engine sits that round out.
+    // ---------------------------------------------------------------------
+
+    private enum class WorkKind { CHAT, DISCUSSION, TASK }
+
+    private data class EngineWork(
+        val kind: WorkKind,
+        val conversationId: Long,
+        val label: String,
+        val startedAt: Long,
+        // Gemini analysing an image or a PDF. This is the one honest trigger
+        // WORKING has until a real computer runner exists; SEARCHING has no
+        // trigger at all and nothing emits it.
+        val fileAnalysis: Boolean,
+        val hasFirstToken: Boolean = false
+    )
+
+    private data class ChatRequest(
+        val conversationId: Long,
+        val engine: AiEngine,
+        val baseSystemPrompt: String,
+        val label: String,
+        val failedPrompt: String?,
+        val failedImagePath: String?,
+        // User messages newer than this belong to a later queued request, so
+        // this request must not answer them too. Model messages always come
+        // along: a reply that landed after Mido typed is still context.
+        val cutoffUserMessageId: Long = Long.MAX_VALUE,
+        // Quota failover is consent-based and solo-only. A substitute in the
+        // group would be speaking under the wrong name.
+        val allowFailover: Boolean = false,
+        val queueNoteId: Long? = null
+    )
+
+    private data class DiscussionRequest(
+        val conversationId: Long,
+        val cutoffUserMessageId: Long,
+        val answerRound: Boolean,
+        val discussionRounds: Int,
+        val isContinue: Boolean = false
+    )
+
+    private data class TurnOutcome(
+        val errorType: ChatErrorType? = null,
+        val errorMessage: String? = null
+    ) {
+        val succeeded: Boolean get() = errorType == null
+    }
+
+    /**
+     * Priority, highest first: confusion briefly, then the engine's own work
+     * (an assigned task or its discussion turn, which can't both exist), then
+     * listening to Mido or to a colleague, then a one-shot laugh, then normal.
+     * Typing therefore never drags a busy engine into listening.
+     */
+    private fun refreshActivities() {
+        val speaking = engineWork.entries
+            .firstOrNull { it.value.kind == WorkKind.DISCUSSION }?.key
+        val listeningToMido: Set<AiEngine> = if (_isTyping.value || isVoiceListening.value) {
+            if (selectedEngine.value == AiEngine.GROUP) {
+                AiEngine.individualEngines.toSet()
+            } else {
+                setOf(selectedEngine.value)
+            }
+        } else {
+            emptySet()
+        }
+
+        _engineActivities.value = AiEngine.individualEngines.associateWith { engine ->
+            val work = engineWork[engine]
+            val error = engineErrors[engine]
+            when {
+                error != null -> EngineActivity(
+                    state = CharacterState.CONFUSION,
+                    label = confusionLabel(error.first),
+                    busy = work != null,
+                    startedAt = error.second
+                )
+                work != null -> EngineActivity(
+                    state = when {
+                        work.hasFirstToken -> CharacterState.EXPLAINING
+                        work.fileAnalysis -> CharacterState.WORKING
+                        else -> CharacterState.THINKING
+                    },
+                    label = work.label,
+                    busy = true,
+                    startedAt = work.startedAt
+                )
+                engine in listeningToMido -> EngineActivity(
+                    state = CharacterState.LISTENING,
+                    label = "تسمع فيك…"
+                )
+                speaking != null && engine != speaking -> EngineActivity(
+                    state = CharacterState.LISTENING,
+                    label = "تسمع في ${speaking.displayName}…"
+                )
+                engineLaughs.containsKey(engine) -> EngineActivity(
+                    state = CharacterState.LAUGHING,
+                    startedAt = engineLaughs[engine] ?: 0L
+                )
+                else -> EngineActivity()
+            }
+        }
+
+        // Legacy single-value flows, kept so the existing stage and composer
+        // keep compiling until they read engineActivities. _isStreaming now
+        // means "something is running", never "you may not send".
+        _isStreaming.value = engineWork.isNotEmpty() || _isDiscussionRunning.value
+        _hasReceivedFirstToken.value = engineWork.values.any { it.hasFirstToken }
+        val now = System.currentTimeMillis()
+        _isSlowWaiting.value = engineWork.values.any {
+            !it.hasFirstToken && now - it.startedAt > SLOW_WAITING_MS
+        }
+    }
+
+    private fun confusionLabel(type: ChatErrorType): String = when (type) {
+        ChatErrorType.NO_KEY -> "ما عندوش مفتاح…"
+        ChatErrorType.INVALID_KEY -> "المفتاح مرفوض…"
+        ChatErrorType.QUOTA_EXCEEDED -> "كملت الحصة…"
+        ChatErrorType.NO_NETWORK -> "ما كانش إنترنت…"
+        ChatErrorType.API_ERROR -> "صرا مشكل في الرد…"
+    }
+
+    /** Claims the engine. False means it is already busy and nothing changed. */
+    private fun registerWork(engine: AiEngine, work: EngineWork): Boolean {
+        if (engineWork.containsKey(engine)) return false
+        engineWork[engine] = work
+        engineErrors.remove(engine)
+        engineErrorJobs.remove(engine)?.cancel()
+        engineLaughs.remove(engine)
+        engineLaughJobs.remove(engine)?.cancel()
+        // One nudge so slow-waiting becomes true without a polling loop.
+        viewModelScope.launch {
+            delay(SLOW_WAITING_MS + 100L)
+            refreshActivities()
+        }
+        refreshActivities()
+        return true
+    }
+
+    private fun unregisterWork(engine: AiEngine) {
+        engineWork.remove(engine)
+        engineJobs.remove(engine)
+        refreshActivities()
+    }
+
+    private fun markFirstToken(engine: AiEngine) {
+        val work = engineWork[engine] ?: return
+        if (!work.hasFirstToken) {
+            engineWork[engine] = work.copy(hasFirstToken = true)
+            refreshActivities()
+        }
+    }
+
+    /** Confusion times out rather than looping forever beside an old error. */
+    private fun setConfusion(engine: AiEngine, type: ChatErrorType) {
+        val at = System.currentTimeMillis()
+        engineErrors[engine] = type to at
+        engineErrorJobs.remove(engine)?.cancel()
+        engineErrorJobs[engine] = viewModelScope.launch {
+            delay(CONFUSION_TIMEOUT_MS)
+            if (engineErrors[engine]?.second == at) {
+                engineErrors.remove(engine)
+                refreshActivities()
+            }
+        }
+        refreshActivities()
+    }
+
+    /**
+     * One shot, in memory only. The marker never reaches the database, so
+     * reopening a chat can't replay a laugh.
+     */
+    private fun triggerLaugh(engine: AiEngine) {
+        if (!engine.isSingleEngine) return
+        val at = System.currentTimeMillis()
+        engineLaughs[engine] = at
+        engineLaughJobs.remove(engine)?.cancel()
+        engineLaughJobs[engine] = viewModelScope.launch {
+            delay(LAUGH_TIMEOUT_MS)
+            if (engineLaughs[engine] == at) {
+                engineLaughs.remove(engine)
+                refreshActivities()
+            }
+        }
+        refreshActivities()
+    }
+
+    /** The stage's clip ended, so the laugh is over even if the timeout isn't. */
+    fun onLaughFinished(engine: AiEngine) {
+        engineLaughs.remove(engine)
+        engineLaughJobs.remove(engine)?.cancel()
+        refreshActivities()
+    }
+
+    private fun clearTyping() {
+        typingJob?.cancel()
+        typingJob = null
+        _isTyping.value = false
+    }
+
+    // ---------------------------------------------------------------------
+    // Sending
+    // ---------------------------------------------------------------------
+
     fun sendMessage(forcedText: String? = null, targetedEngine: AiEngine? = null) {
-        if (_isStreaming.value) return
         val currentEngine = selectedEngine.value
         val promptText = (forcedText ?: _composerText.value).trim()
         val imagePath = _pendingImagePath.value
@@ -496,30 +792,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _pendingImagePath.value = null
         _lastErrorType.value = null
         _quotaFailoverPrompt.value = null
+        clearTyping()
+        refreshActivities()
 
         // 1. SMALL MEMORY DETECTION
         val memoryRegex = Regex("^(?:افتكر إن|افتكر ان|تذكر أن|تذكر ان|احفظ عندك|تذكر|افتكر|remember that)\\s*(.+)$", RegexOption.IGNORE_CASE)
         val memoryMatch = memoryRegex.find(promptText)
 
         viewModelScope.launch {
-            val existingConvId = _currentConversationId.value
-            val isFirstMessage = existingConvId == null
-            val convId = existingConvId ?: repository.createConversation(
-                title = if (promptText.isNotEmpty()) {
-                    if (promptText.length > 36) promptText.take(36) + "…" else promptText
-                } else {
-                    "محادثة"
-                },
-                mode = _activeMode.value,
-                engine = currentEngine
-            ).also { _currentConversationId.value = it }
+            val existed = _currentConversationId.value != null
+            val convId = ensureConversation(promptText)
 
-            repository.clearConversationErrors(convId)
-            if (!isFirstMessage && repository.getMessagesOnce(convId).none { it.role == ChatRepository.ROLE_USER }) {
+            // Old error cards still get cleared on a fresh send, but not while
+            // work is running in this chat: a queue note or a "Groq is busy"
+            // note has to survive for as long as it is true.
+            if (engineWork.values.none { it.conversationId == convId } &&
+                discussionConversationId != convId
+            ) {
+                repository.clearConversationErrors(convId)
+            }
+            if (existed && repository.getMessagesOnce(convId).none { it.role == ChatRepository.ROLE_USER }) {
                 repository.updateTitleIfFirst(convId, promptText)
             }
 
-            repository.insertUserMessage(
+            val userMessageId = repository.insertUserMessage(
                 conversationId = convId,
                 text = promptText,
                 imagePath = imagePath,
@@ -539,19 +835,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (currentEngine == AiEngine.GROUP && targetedEngine == null) {
-                launchGroupChatSequence(conversationId = convId, prompt = promptText)
+                // A second group message during a discussion queues a whole
+                // sequence instead of vanishing.
+                submitDiscussion(
+                    DiscussionRequest(
+                        conversationId = convId,
+                        cutoffUserMessageId = userMessageId,
+                        answerRound = true,
+                        discussionRounds = securePreferences.discussionRounds.value.coerceIn(0, 2)
+                    )
+                )
             } else {
                 val requestedEngine = targetedEngine ?: currentEngine
-                val fileExtension = imagePath?.substringAfterLast('.', "")?.lowercase()
-                val needsVision = fileExtension in setOf("jpg", "jpeg", "png", "webp", "pdf")
+                val needsVision = isVisionAttachment(imagePath)
                 val engineToUse = if (
                     needsVision &&
                     requestedEngine != AiEngine.GEMINI &&
                     targetedEngine == null &&
                     securePreferences.hasKeyForEngine(AiEngine.GEMINI)
                 ) AiEngine.GEMINI else requestedEngine
-                _activeSpeakingEngine.value = engineToUse
                 if (needsVision && engineToUse != AiEngine.GEMINI) {
+                    setConfusion(AiEngine.GEMINI, ChatErrorType.NO_KEY)
                     repository.insertErrorMessage(
                         conversationId = convId,
                         errorText = "تحليل الصور وملفات PDF متاح عبر Gemini فقط. أضف مفتاح Gemini أو اختره قبل الإرسال.",
@@ -563,6 +867,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 if (!securePreferences.hasKeyForEngine(engineToUse)) {
+                    setConfusion(engineToUse, ChatErrorType.NO_KEY)
                     repository.insertErrorMessage(
                         conversationId = convId,
                         errorText = "لم يتم إضافة مفتاح ${engineToUse.displayName} بعد. يرجى إضافته في الإعدادات للمتابعة.",
@@ -573,150 +878,557 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     return@launch
                 }
-                launchStreamForEngine(
-                    conversationId = convId,
-                    engine = engineToUse,
-                    failedPrompt = promptText,
-                    failedImagePath = imagePath
+                _activeSpeakingEngine.value = engineToUse
+                submitChatRequest(
+                    ChatRequest(
+                        conversationId = convId,
+                        engine = engineToUse,
+                        baseSystemPrompt = if (currentEngine == AiEngine.GROUP) {
+                            groupSystemPrompt(engineToUse, answerRound = false, targeted = true)
+                        } else {
+                            soloSystemPrompt(engineToUse)
+                        },
+                        label = "يجاوب في المحادثة…",
+                        failedPrompt = promptText,
+                        failedImagePath = imagePath,
+                        cutoffUserMessageId = userMessageId,
+                        allowFailover = currentEngine != AiEngine.GROUP
+                    )
                 )
             }
         }
     }
 
-    fun requestGroupSummary() {
-        val convId = _currentConversationId.value ?: return
-        if (_isStreaming.value) return
-        val currentEngine = selectedEngine.value
-        if (currentEngine != AiEngine.GROUP) return
+    private fun isVisionAttachment(path: String?): Boolean =
+        path?.substringAfterLast('.', "")?.lowercase() in setOf("jpg", "jpeg", "png", "webp", "pdf")
 
-        val summarizerEngine = AiEngine.individualEngines
-            .firstOrNull { securePreferences.hasKeyForEngine(it) } ?: AiEngine.GEMINI
+    /** Concurrent sends and tasks must not create two conversations for one chat. */
+    private suspend fun ensureConversation(firstText: String): Long = conversationMutex.withLock {
+        _currentConversationId.value?.let { return@withLock it }
+        val created = repository.createConversation(
+            title = if (firstText.isNotEmpty()) {
+                if (firstText.length > 36) firstText.take(36) + "…" else firstText
+            } else {
+                "محادثة"
+            },
+            mode = _activeMode.value,
+            engine = selectedEngine.value
+        )
+        _currentConversationId.value = created
+        created
+    }
 
-        _activeSpeakingEngine.value = summarizerEngine
-        _groupRoundInfo.value = "صياغة الملخص المتفق عليه من ${summarizerEngine.displayName}..."
+    /**
+     * Runs now if the engine is free, otherwise queues behind its current work
+     * with a note in the chat. The note disappears when the turn starts.
+     */
+    private suspend fun submitChatRequest(request: ChatRequest) {
+        if (startChatRequest(request)) return
+        val noteId = repository.insertErrorMessage(
+            conversationId = request.conversationId,
+            errorText = "${request.engine.displayName} مشغول درك، فخلّيت رسالتك في الانتظار. يجاوب عليها كي يكمّل اللي في يدو، وتقدر تكمل تهدر مع الباقين في نفس الوقت.",
+            errorType = ChatErrorType.API_ERROR,
+            failedPrompt = null,
+            failedImagePath = null,
+            engine = request.engine
+        )
+        chatQueues.getOrPut(request.engine) { mutableListOf() }
+            .add(request.copy(queueNoteId = noteId))
+        // The engine may have finished while the note was being written.
+        processQueue(request.engine)
+    }
 
-        viewModelScope.launch {
-            val prompt = "بصفتك ممثلاً عن المجموعة، لخص بإيجاز النقاط المتفق عليها بين المحركات الأربعة وأهم التوصيات العملية."
-            repository.insertUserMessage(convId, "📋 طلب ملخص متفق عليه", null, AiEngine.GROUP)
-            val baseSys = "أنت تلخص النقاط المتفق عليها بين المحركات المختلفة في هذه المحادثة الجماعية. قدم ملخصاً تنفيذياً شاملاً وواضحاً باللغة العربية مع نقاط عملية ومحددة."
-            val enrichedPrompt = buildEnrichedSystemPrompt(baseSys)
-            launchStreamForEngine(
-                conversationId = convId,
-                engine = summarizerEngine,
-                customSystemPrompt = enrichedPrompt,
-                failedPrompt = prompt,
-                failedImagePath = null
+    private fun processQueue(engine: AiEngine) {
+        if (engineWork.containsKey(engine)) return
+        val queue = chatQueues[engine] ?: return
+        val next = queue.firstOrNull() ?: return
+        queue.removeAt(0)
+        if (!startChatRequest(next)) queue.add(0, next)
+    }
+
+    private fun startChatRequest(request: ChatRequest): Boolean {
+        val engine = request.engine
+        val claimed = registerWork(
+            engine,
+            EngineWork(
+                kind = WorkKind.CHAT,
+                conversationId = request.conversationId,
+                label = request.label,
+                startedAt = System.currentTimeMillis(),
+                fileAnalysis = engine == AiEngine.GEMINI && request.failedImagePath != null
             )
+        )
+        if (!claimed) return false
+
+        engineJobs[engine] = viewModelScope.launch {
+            try {
+                request.queueNoteId?.let { repository.deleteMessage(it) }
+                _activeSpeakingEngine.value = engine
+                val outcome = streamReply(
+                    conversationId = request.conversationId,
+                    engine = engine,
+                    systemPrompt = buildEnrichedSystemPrompt(request.baseSystemPrompt),
+                    history = transcriptFor(request.conversationId, request.cutoffUserMessageId)
+                )
+                if (!outcome.succeeded) {
+                    _lastErrorType.value = outcome.errorType
+                    val errorId = repository.insertErrorMessage(
+                        conversationId = request.conversationId,
+                        errorText = outcome.errorMessage ?: "صرا مشكل في الرد.",
+                        errorType = outcome.errorType ?: ChatErrorType.API_ERROR,
+                        failedPrompt = request.failedPrompt,
+                        failedImagePath = request.failedImagePath,
+                        engine = engine
+                    )
+                    if (request.allowFailover &&
+                        outcome.errorType == ChatErrorType.QUOTA_EXCEEDED &&
+                        !request.failedPrompt.isNullOrBlank()
+                    ) {
+                        offerQuotaFailover(request, errorId, outcome)
+                    }
+                }
+            } finally {
+                unregisterWork(engine)
+                processQueue(engine)
+            }
         }
+        return true
+    }
+
+    private fun offerQuotaFailover(request: ChatRequest, errorId: Long, outcome: TurnOutcome) {
+        val fallback = AiEngine.individualEngines
+            .firstOrNull { it != request.engine && securePreferences.hasKeyForEngine(it) }
+            ?: return
+        _quotaFailoverPrompt.value = QuotaFailoverPrompt(
+            failedMessage = MessageEntity(
+                id = errorId,
+                conversationId = request.conversationId,
+                role = ChatRepository.ROLE_ERROR,
+                content = outcome.errorMessage.orEmpty(),
+                errorType = ChatErrorType.QUOTA_EXCEEDED.name,
+                failedPrompt = request.failedPrompt,
+                failedImagePath = request.failedImagePath,
+                engine = request.engine.id,
+                timestamp = System.currentTimeMillis()
+            ),
+            fallbackEngine = fallback
+        )
     }
 
     fun resolveQuotaFailover(approved: Boolean) {
         val request = _quotaFailoverPrompt.value ?: return
         _quotaFailoverPrompt.value = null
         if (!approved) return
+        // No joining a global job any more: the fallback queues if it's busy.
+        retryErrorMessage(request.failedMessage, withEngine = request.fallbackEngine)
+    }
+
+    fun requestGroupSummary() {
+        val convId = _currentConversationId.value ?: return
+        if (selectedEngine.value != AiEngine.GROUP) return
+
+        val keyed = AiEngine.individualEngines.filter { securePreferences.hasKeyForEngine(it) }
+        val summarizerEngine = keyed.firstOrNull { !engineWork.containsKey(it) }
+            ?: keyed.firstOrNull()
+            ?: AiEngine.GEMINI
 
         viewModelScope.launch {
-            streamJob?.join()
-            retryErrorMessage(request.failedMessage, withEngine = request.fallbackEngine)
+            if (!securePreferences.hasKeyForEngine(summarizerEngine)) {
+                setConfusion(summarizerEngine, ChatErrorType.NO_KEY)
+                repository.insertErrorMessage(
+                    conversationId = convId,
+                    errorText = "ما كانش مفتاح محرك واحد على الأقل، فما يقدر حتى واحد يلخّص النقاش.",
+                    errorType = ChatErrorType.NO_KEY,
+                    failedPrompt = null,
+                    failedImagePath = null,
+                    engine = summarizerEngine
+                )
+                return@launch
+            }
+            val userMessageId = repository.insertUserMessage(
+                convId, "📋 طلب ملخص متفق عليه", null, AiEngine.GROUP
+            )
+            submitChatRequest(
+                ChatRequest(
+                    conversationId = convId,
+                    engine = summarizerEngine,
+                    baseSystemPrompt = "أنت ${summarizerEngine.displayName}، وتلخّص النقاش اللي صار بين Gemini وGroq وOpenRouter وNemotron في هذي المحادثة الجماعية. الرسائل معلّمة باسم صاحبها: [ميدو] هو المستخدم، وكل محرك باسمو. اعطي ملخصاً واضحاً بالعربية: النقاط المتفق عليها، والخلافات اللي بقات مع اسم كل واحد وموقفو، وبعدها التوصيات العملية. ما تخترعش اتفاق ما صراش.",
+                    label = "يلخّص النقاش…",
+                    failedPrompt = null,
+                    failedImagePath = null,
+                    cutoffUserMessageId = userMessageId,
+                    allowFailover = false
+                )
+            )
         }
     }
 
-    fun checkForUpdates() {
-        viewModelScope.launch { updateManager.checkForUpdates(isManualCheck = true) }
-    }
+    // ---------------------------------------------------------------------
+    // Group discussion
+    // ---------------------------------------------------------------------
 
-    fun downloadUpdate(info: UpdateInfo) {
-        viewModelScope.launch { updateManager.downloadAndInstallApk(info) }
-    }
-
-    fun dismissUpdate() {
-        updateManager.dismissUpdate()
-    }
-
-    private suspend fun buildEnrichedSystemPrompt(base: String): String {
-        val sb = StringBuilder(base)
-        sb.append("\n").append(languageDialect.value.promptInstruction)
-
-        // Inject saved memories
-        val savedNotes = repository.getMemoriesOnce()
-        if (savedNotes.isNotEmpty()) {
-            sb.append("\n\n[معلومات وتفضيلات يتذكرها النظام عن المستخدم]:\n")
-            savedNotes.forEach { sb.append("- ").append(it.note).append("\n") }
-        }
-        return sb.toString()
-    }
-
-    private fun launchGroupChatSequence(conversationId: Long, prompt: String) {
-        val generation = ++streamGeneration
-        streamJob?.cancel()
-        _isStreaming.value = true
-        _lastErrorType.value = null
-
-        val availableEngines = AiEngine.individualEngines
-        val maxReplies = availableEngines.size * 2
-        var replyCount = 0
-
-        streamJob = viewModelScope.launch {
-            try {
-                for (round in 1..2) {
-                    for (engine in availableEngines) {
-                        if (!_isStreaming.value) break
-
-                        replyCount++
-                        _groupRoundInfo.value = "الجولة $round من 2 (رد $replyCount من $maxReplies) • دور: ${engine.displayName}"
-                        _activeSpeakingEngine.value = engine
-
-                        val hasKey = securePreferences.hasKeyForEngine(engine)
-                        if (!hasKey) {
-                            repository.insertErrorMessage(
-                                conversationId = conversationId,
-                                errorText = "تم تخطي ${engine.displayName} لعدم توفر المفتاح في الإعدادات.",
-                                errorType = ChatErrorType.NO_KEY,
-                                failedPrompt = null,
-                                failedImagePath = null,
-                                engine = engine
-                            )
-                            delay(500L)
-                            continue
-                        }
-
-                        val base = "${_activeMode.value.systemPrompt} أنت في محادثة جماعية ذكية مع المحركات الأخرى (Gemini و Groq و OpenRouter و Nemotron). علّق على ما قاله زملاؤك بروح تعاونية أو نقد بناء، وأضف لمستك ورؤيتك باحترافية وإيجاز دون تكرار ما تم ذكره."
-                        val groupSystemPrompt = buildEnrichedSystemPrompt(base)
-                        streamSingleEngineTurn(
-                            conversationId = conversationId,
-                            engine = engine,
-                            systemPrompt = groupSystemPrompt
-                        )
-                        delay(600L)
-                    }
+    /** Exactly one more discussion round over the current transcript, then it stops. */
+    fun continueGroupDiscussion() {
+        val convId = _currentConversationId.value ?: return
+        if (selectedEngine.value != AiEngine.GROUP || _isDiscussionRunning.value) return
+        viewModelScope.launch {
+            val current = repository.getMessagesOnce(convId)
+            val latestUser = current.lastOrNull { it.role == ChatRepository.ROLE_USER }
+                ?: return@launch
+            if (current.none {
+                    it.role == ChatRepository.ROLE_MODEL && it.content.isNotBlank()
                 }
+            ) {
+                return@launch
+            }
+            if (_isDiscussionRunning.value) return@launch
+            submitDiscussion(
+                DiscussionRequest(
+                    conversationId = convId,
+                    cutoffUserMessageId = latestUser.id,
+                    answerRound = false,
+                    discussionRounds = 1,
+                    isContinue = true
+                )
+            )
+        }
+    }
+
+    private fun submitDiscussion(request: DiscussionRequest) {
+        if (_isDiscussionRunning.value) {
+            discussionQueue.add(request)
+            return
+        }
+        startDiscussion(request)
+    }
+
+    private fun startDiscussion(request: DiscussionRequest) {
+        _isDiscussionRunning.value = true
+        discussionConversationId = request.conversationId
+        refreshActivities()
+        discussionJob = viewModelScope.launch {
+            try {
+                runDiscussion(request)
             } finally {
-                if (generation == streamGeneration) {
-                    _isStreaming.value = false
-                    _groupRoundInfo.value = null
-                    _isSlowWaiting.value = false
-                    _hasReceivedFirstToken.value = false
+                _isDiscussionRunning.value = false
+                _groupRoundInfo.value = null
+                discussionJob = null
+                discussionConversationId = null
+                refreshActivities()
+                // stopDiscussion clears the queue before cancelling, so a
+                // stopped sequence never restarts a queued one by surprise.
+                discussionQueue.firstOrNull()?.let { next ->
+                    discussionQueue.removeAt(0)
+                    startDiscussion(next)
                 }
             }
         }
     }
 
-    private suspend fun streamSingleEngineTurn(
+    private suspend fun runDiscussion(request: DiscussionRequest) {
+        val convId = request.conversationId
+        // Failed, keyless or stopped by Mido: out for the rest of this sequence.
+        val out = mutableSetOf<AiEngine>()
+        val noted = mutableSetOf<AiEngine>()
+
+        suspend fun noteOnce(engine: AiEngine, text: String, type: ChatErrorType) {
+            if (!noted.add(engine)) return
+            repository.insertErrorMessage(
+                conversationId = convId,
+                errorText = text,
+                errorType = type,
+                failedPrompt = null,
+                failedImagePath = null,
+                engine = engine
+            )
+        }
+
+        val rounds = mutableListOf<Boolean>()
+        if (request.answerRound) rounds.add(true)
+        repeat(request.discussionRounds.coerceAtLeast(0)) { rounds.add(false) }
+
+        var discussionIndex = 0
+        for (isAnswerRound in rounds) {
+            if (!isAnswerRound) discussionIndex++
+            // Round 1 is one shared snapshot ending at Mido's message, so the
+            // four answers are genuinely independent. Discussion turns reload
+            // the transcript instead, which is how an engine sees the replies
+            // its colleagues gave earlier in the same round.
+            val answerSnapshot = if (isAnswerRound) {
+                boundedTranscript(
+                    repository.getMessagesOnce(convId)
+                        .filter { it.id <= request.cutoffUserMessageId }
+                )
+            } else {
+                null
+            }
+
+            for (engine in AiEngine.individualEngines) {
+                if (engine in out) continue
+                _groupRoundInfo.value = when {
+                    isAnswerRound -> "جولة الإجابة • دور: ${engine.displayName}"
+                    request.isContinue -> "جولة نقاش إضافية • دور: ${engine.displayName}"
+                    else -> "جولة النقاش $discussionIndex من ${request.discussionRounds} • دور: ${engine.displayName}"
+                }
+
+                if (!securePreferences.hasKeyForEngine(engine)) {
+                    out.add(engine)
+                    setConfusion(engine, ChatErrorType.NO_KEY)
+                    noteOnce(
+                        engine,
+                        "${engine.displayName} ما شاركش: ما عندوش مفتاح في الإعدادات. الباقين يكملو بلا بيه.",
+                        ChatErrorType.NO_KEY
+                    )
+                    continue
+                }
+                // Busy on its own task or a chat turn. It sits this round out
+                // rather than answering twice at once under one name, and it
+                // can rejoin a later round if it has finished by then.
+                if (engineWork.containsKey(engine)) {
+                    noteOnce(
+                        engine,
+                        "${engine.displayName} مشغول بمهمتو، ما شاركش في هذي الجولة.",
+                        ChatErrorType.API_ERROR
+                    )
+                    continue
+                }
+
+                val history = answerSnapshot
+                    ?: transcriptFor(convId, request.cutoffUserMessageId)
+                val claimed = registerWork(
+                    engine,
+                    EngineWork(
+                        kind = WorkKind.DISCUSSION,
+                        conversationId = convId,
+                        label = if (isAnswerRound) "يجاوب ميدو…" else "يناقش زملاءو…",
+                        startedAt = System.currentTimeMillis(),
+                        fileAnalysis = engine == AiEngine.GEMINI &&
+                            history.any { !it.imagePath.isNullOrBlank() }
+                    )
+                )
+                if (!claimed) continue
+                _activeSpeakingEngine.value = engine
+                refreshActivities()
+
+                var outcome: TurnOutcome? = null
+                var stoppedByMido = false
+                try {
+                    coroutineScope {
+                        // The turn is its own job so the per-engine stop button
+                        // cancels this engine's OkHttp call through awaitClose
+                        // without killing the whole discussion.
+                        val turn = async {
+                            streamReply(
+                                conversationId = convId,
+                                engine = engine,
+                                systemPrompt = buildEnrichedSystemPrompt(
+                                    groupSystemPrompt(engine, answerRound = isAnswerRound)
+                                ),
+                                history = history
+                            )
+                        }
+                        engineJobs[engine] = turn
+                        outcome = try {
+                            turn.await()
+                        } catch (e: CancellationException) {
+                            if (!isActive) throw e
+                            stoppedByMido = true
+                            null
+                        }
+                    }
+                } finally {
+                    unregisterWork(engine)
+                }
+
+                if (stoppedByMido) {
+                    out.add(engine)
+                    noteOnce(
+                        engine,
+                        "وقفت ${engine.displayName} في هذي الجولة، فما يكملش النقاش. الباقين يكملو.",
+                        ChatErrorType.API_ERROR
+                    )
+                }
+                outcome?.takeIf { !it.succeeded }?.let { failure ->
+                    out.add(engine)
+                    noteOnce(
+                        engine,
+                        "${engine.displayName} ما قدرش يكمّل: ${failure.errorMessage} ما نبدلوهش بمحرك آخر، لأن البديل حيهدر باسم غلط. الباقين يكملو.",
+                        failure.errorType ?: ChatErrorType.API_ERROR
+                    )
+                }
+                processQueue(engine)
+                // Short on purpose: nobody holds the turn during this gap, so a
+                // long one would show all four back at normal between speakers.
+                delay(200L)
+            }
+        }
+    }
+
+    private fun soloSystemPrompt(engine: AiEngine): String =
+        "${_activeMode.value.systemPrompt} أنت ${engine.displayName} داخل تطبيق MIDO AI، والمستخدم اسمو ميدو."
+
+    private fun groupSystemPrompt(
+        engine: AiEngine,
+        answerRound: Boolean,
+        targeted: Boolean = false
+    ): String {
+        val colleagues = AiEngine.individualEngines
+            .filter { it != engine }
+            .joinToString(" و") { it.displayName }
+        val turnInstruction = when {
+            targeted ->
+                "ميدو وجّهلك السؤال هذا وحدك داخل النقاش الجماعي، فجاوبو مباشرة. تقدر تشير لما قالوه زملاؤك بالاسم إذا يفيد، بصح ما تهدرش باسمهم."
+            answerRound ->
+                "هذي جولة الإجابة: زملاؤك يجاوبوا على نفس الرسالة في نفس الوقت وانت ما شفتش ردودهم عليها. جاوب ميدو مباشرة برأيك انت، بلا ما تخمّن واش قالوا وبلا ما تكتب ردود في بلاصتهم."
+            else ->
+                "هذي جولة نقاش: قدامك ردود زملاؤك كاملة. لازم ترد على زميل واحد على الأقل بالاسم — وافقو، اختلف معاه، صحّحلو نقطة، ولا ابني على كلامو — واذكر النقطة بعينها بدل الكلام العام. ما تعاودش إجابتك الأولى ولا تعاود واش قالوه، وإذا غيّرت رأيك قولها صراحة وعلاش. اختم بما يفيد ميدو عملياً."
+        }
+        return "${_activeMode.value.systemPrompt} " +
+            "أنت ${engine.displayName}، واحد من أربعة محركات في محادثة جماعية داخل تطبيق MIDO AI. زملاؤك هم $colleagues، والمستخدم اسمو ميدو. " +
+            "النص اللي يوصلك معلّم باسم صاحب كل رسالة: [ميدو] هو المستخدم، وكل محرك معلّم باسمو بين قوسين، أما رسائلك انت فتوصلك كدورك بلا اسم. " +
+            "خاطب زملاؤك بأسمائهم كي ترد عليهم، وما تتكلمش باسم محرك آخر ولا توقّع باسمك في أول الرد لأن التطبيق يعلّمو وحدو. " +
+            "خليك مختصر ومفيد، لأن ثلاثة آخرين حيهدرا بعدك وحصة كل واحد مجانية ومحدودة. " +
+            turnInstruction
+    }
+
+    // ---------------------------------------------------------------------
+    // Assigned tasks
+    // ---------------------------------------------------------------------
+
+    /**
+     * Gives one engine a real request of its own. It streams into its own
+     * labelled message in the current chat, so Mido can keep talking to the
+     * others and the result still lands under the name that did it. Returns
+     * false without changing anything when the engine is busy, because a busy
+     * engine can't take a second task.
+     *
+     * This is an engine request, not a computer: no Actions runner exists, so
+     * the prompt says so and nothing here pretends to run code or search.
+     */
+    fun assignTaskToEngine(engine: AiEngine, task: String): Boolean =
+        startAssignedTask(engine, task.trim(), null)
+
+    /** The composer's task chips: same thing, but it takes the text and attachment. */
+    fun assignComposerTask(engine: AiEngine): Boolean {
+        val text = _composerText.value.trim()
+        val attachment = _pendingImagePath.value
+        if (text.isEmpty() && attachment == null) return false
+        if (engineWork.containsKey(engine)) return false
+        // The composer says file analysis is Gemini-only and disables the
+        // others; this guard keeps the text intact if it is called anyway.
+        if (attachment != null && engine != AiEngine.GEMINI) return false
+        val started = startAssignedTask(engine, text, attachment)
+        if (started) {
+            _composerText.value = ""
+            _pendingImagePath.value = null
+            clearTyping()
+            refreshActivities()
+        }
+        return started
+    }
+
+    private fun startAssignedTask(engine: AiEngine, task: String, attachment: String?): Boolean {
+        if (!engine.isSingleEngine || (task.isBlank() && attachment == null)) return false
+        val displayTask = task.ifBlank { "حلّل المرفق واعطيني أهم ما فيه." }
+        val claimed = registerWork(
+            engine,
+            EngineWork(
+                kind = WorkKind.TASK,
+                conversationId = _currentConversationId.value ?: 0L,
+                label = "يخدم على مهمة: " + displayTask.replace("\n", " ").take(48) + "…",
+                startedAt = System.currentTimeMillis(),
+                fileAnalysis = engine == AiEngine.GEMINI && attachment != null
+            )
+        )
+        if (!claimed) return false
+
+        val chatEngine = selectedEngine.value
+        engineJobs[engine] = viewModelScope.launch {
+            try {
+                val convId = ensureConversation(displayTask)
+                engineWork[engine]?.let { engineWork[engine] = it.copy(conversationId = convId) }
+                val taskMessageId = repository.insertUserMessage(
+                    conversationId = convId,
+                    text = "📌 مهمة لـ ${engine.displayName}:\n$displayTask",
+                    imagePath = attachment,
+                    engine = chatEngine
+                )
+
+                if (attachment != null && engine != AiEngine.GEMINI) {
+                    setConfusion(engine, ChatErrorType.API_ERROR)
+                    repository.insertErrorMessage(
+                        conversationId = convId,
+                        errorText = "تحليل الصور وملفات PDF عند Gemini برك، فما بعتش المهمة لـ ${engine.displayName}. اعطيها لـ Gemini.",
+                        errorType = ChatErrorType.API_ERROR,
+                        failedPrompt = null,
+                        failedImagePath = null,
+                        engine = engine
+                    )
+                    return@launch
+                }
+                if (!securePreferences.hasKeyForEngine(engine)) {
+                    setConfusion(engine, ChatErrorType.NO_KEY)
+                    repository.insertErrorMessage(
+                        conversationId = convId,
+                        errorText = "ما كانش مفتاح ${engine.displayName} في الإعدادات، فما قدرش يبدأ المهمة.",
+                        errorType = ChatErrorType.NO_KEY,
+                        failedPrompt = displayTask,
+                        failedImagePath = attachment,
+                        engine = engine
+                    )
+                    return@launch
+                }
+
+                val base = "${_activeMode.value.systemPrompt} " +
+                    "أنت ${engine.displayName} داخل تطبيق MIDO AI. ميدو عطاك مهمة وحدك، وهي آخر رسالة معلّمة «📌 مهمة لـ ${engine.displayName}»؛ ركّز عليها هي برك، وباقي المحادثة سياق يفيدك إذا احتجتو. " +
+                    "اعطي نتيجة كاملة قابلة للاستعمال مباشرة: الكود كاملاً في كتل Markdown، والمراجعة بنقاط محددة، والتحليل بخلاصة وبعدها التفاصيل. " +
+                    "ما عندكش حاسوب ولا إنترنت في هذي المهمة، فما تدّعيش بلي نفّذت كود ولا قلبت في الويب ولا فتحت رابط؛ إذا المهمة تحتاج هذا، قولها صراحة واعطي أحسن ما تقدر بلا بيه."
+                val outcome = streamReply(
+                    conversationId = convId,
+                    engine = engine,
+                    systemPrompt = buildEnrichedSystemPrompt(base),
+                    history = transcriptFor(convId, taskMessageId)
+                )
+                if (!outcome.succeeded) {
+                    repository.insertErrorMessage(
+                        conversationId = convId,
+                        errorText = "مهمة ${engine.displayName} ما كملتش: ${outcome.errorMessage}",
+                        errorType = outcome.errorType ?: ChatErrorType.API_ERROR,
+                        failedPrompt = displayTask,
+                        failedImagePath = attachment,
+                        engine = engine
+                    )
+                }
+            } finally {
+                unregisterWork(engine)
+                processQueue(engine)
+            }
+        }
+        return true
+    }
+
+    // ---------------------------------------------------------------------
+    // Streaming, transcript budget and the laugh marker
+    // ---------------------------------------------------------------------
+
+    /**
+     * One engine request into its own placeholder. Cancellation reaches the
+     * OkHttp call through the client's awaitClose, and the placeholder is
+     * always settled, including when Mido stops it before the first token —
+     * the old solo path left that one streaming forever.
+     */
+    private suspend fun streamReply(
         conversationId: Long,
         engine: AiEngine,
-        systemPrompt: String
-    ) {
-        val history = repository.getMessagesOnce(conversationId)
-            .filter { it.role == ChatRepository.ROLE_USER || it.role == ChatRepository.ROLE_MODEL }
-
+        systemPrompt: String,
+        history: List<MessageEntity>
+    ): TurnOutcome {
         val placeholderId = repository.insertModelPlaceholder(conversationId, engine)
         val buffer = StringBuilder()
-        _hasReceivedFirstToken.value = false
-        _isSlowWaiting.value = false
+        var outcome = TurnOutcome()
 
         val apiKey = securePreferences.getApiKey(engine)
         val modelId = securePreferences.getModelForEngine(engine)
-
         val flow = if (engine == AiEngine.GEMINI) {
             geminiClient.streamChat(
                 apiKey = apiKey,
@@ -735,274 +1447,393 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 temperature = temperature.value
             )
         }
+        securePreferences.recordEngineRequest(engine)
 
         try {
             flow.collect { event ->
                 when (event) {
                     is StreamEvent.Delta -> {
-                        _hasReceivedFirstToken.value = true
-                        _talkTokenSequence.value++
                         buffer.append(event.text)
-                        repository.updateModelMessage(placeholderId, buffer.toString(), true)
-                    }
-                    is StreamEvent.Completed -> {
-                        if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
-                            repository.deleteMessage(placeholderId)
-                        } else {
-                            repository.updateModelMessage(placeholderId, buffer.toString(), false)
-                        }
-                        securePreferences.addEstimatedTokens(event.totalTokens)
-                    }
-                    is StreamEvent.Error -> {
-                        if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
-                            repository.deleteMessage(placeholderId)
-                        } else {
-                            repository.updateModelMessage(placeholderId, buffer.toString(), false)
-                        }
-                        repository.insertErrorMessage(
-                            conversationId = conversationId,
-                            errorText = event.message,
-                            errorType = event.type,
-                            failedPrompt = null,
-                            failedImagePath = null,
-                            engine = engine
+                        markFirstToken(engine)
+                        _talkTokenSequence.value++
+                        repository.updateModelMessage(
+                            placeholderId, visibleReply(buffer.toString()), true
                         )
                     }
+                    is StreamEvent.Completed ->
+                        securePreferences.addEstimatedTokens(event.totalTokens)
+                    is StreamEvent.Error -> outcome = TurnOutcome(event.type, event.message)
                 }
             }
         } catch (e: CancellationException) {
-            if (buffer.isNotEmpty() && !buffer.toString().trim().equals("null", ignoreCase = true)) {
-                repository.updateModelMessage(placeholderId, buffer.toString(), false)
-            } else {
-                repository.deleteMessage(placeholderId)
-            }
-            throw e
-        } catch (e: Exception) {
-            if (buffer.isNotEmpty() && !buffer.toString().trim().equals("null", ignoreCase = true)) {
-                repository.updateModelMessage(placeholderId, buffer.toString(), false)
-            } else {
-                repository.deleteMessage(placeholderId)
-            }
-            repository.insertErrorMessage(
-                conversationId = conversationId,
-                errorText = "انقطع الرد قبل اكتماله: ${e.localizedMessage ?: "خطأ غير متوقع"}",
-                errorType = ChatErrorType.API_ERROR,
-                failedPrompt = null,
-                failedImagePath = null,
-                engine = engine
-            )
-        }
-    }
-
-    private fun launchStreamForEngine(
-        conversationId: Long,
-        engine: AiEngine,
-        customSystemPrompt: String? = null,
-        failedPrompt: String?,
-        failedImagePath: String?
-    ) {
-        val generation = ++streamGeneration
-        streamJob?.cancel()
-        slowWaitingJob?.cancel()
-
-        _isStreaming.value = true
-        _hasReceivedFirstToken.value = false
-        _isSlowWaiting.value = false
-        _lastErrorType.value = null
-
-        slowWaitingJob = viewModelScope.launch {
-            delay(1400L)
-            if (_isStreaming.value && !_hasReceivedFirstToken.value) {
-                _isSlowWaiting.value = true
-            }
-        }
-
-        streamJob = viewModelScope.launch {
-            val history = repository.getMessagesOnce(conversationId)
-                .filter { it.role == ChatRepository.ROLE_USER || it.role == ChatRepository.ROLE_MODEL }
-
-            val placeholderId = repository.insertModelPlaceholder(conversationId, engine)
-            val buffer = StringBuilder()
-
-            val apiKey = securePreferences.getApiKey(engine)
-            val modelId = securePreferences.getModelForEngine(engine)
-            val baseSys = customSystemPrompt ?: _activeMode.value.systemPrompt
-            val systemPrompt = buildEnrichedSystemPrompt(baseSys)
-
-            val streamFlow = if (engine == AiEngine.GEMINI) {
-                geminiClient.streamChat(
-                    apiKey = apiKey,
-                    modelId = modelId,
-                    systemPrompt = systemPrompt,
-                    history = history,
-                    temperature = temperature.value
-                )
-            } else {
-                openAiClient.streamChat(
-                    engine = engine,
-                    apiKey = apiKey,
-                    modelId = modelId,
-                    systemPrompt = systemPrompt,
-                    history = history,
-                    temperature = temperature.value
-                )
-            }
-
-            try {
-                streamFlow.collect { event ->
-                    when (event) {
-                        is StreamEvent.Delta -> {
-                            if (!_hasReceivedFirstToken.value) {
-                                _hasReceivedFirstToken.value = true
-                                _isSlowWaiting.value = false
-                                slowWaitingJob?.cancel()
-                            }
-                            _talkTokenSequence.value++
-                            buffer.append(event.text)
-                            repository.updateModelMessage(
-                                messageId = placeholderId,
-                                content = buffer.toString(),
-                                isStreaming = true
-                            )
-                        }
-
-                        is StreamEvent.Completed -> {
-                            if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
-                                repository.deleteMessage(placeholderId)
-                            } else {
-                                repository.updateModelMessage(
-                                    messageId = placeholderId,
-                                    content = buffer.toString(),
-                                    isStreaming = false
-                                )
-                            }
-                            securePreferences.addEstimatedTokens(event.totalTokens)
-                        }
-
-                        is StreamEvent.Error -> {
-                            if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
-                                repository.deleteMessage(placeholderId)
-                            } else {
-                                repository.updateModelMessage(
-                                    messageId = placeholderId,
-                                    content = buffer.toString(),
-                                    isStreaming = false
-                                )
-                            }
-                            _lastErrorType.value = event.type
-                            val errorId = repository.insertErrorMessage(
-                                conversationId = conversationId,
-                                errorText = event.message,
-                                errorType = event.type,
-                                failedPrompt = failedPrompt,
-                                failedImagePath = failedImagePath,
-                                engine = engine
-                            )
-                            if (event.type == ChatErrorType.QUOTA_EXCEEDED &&
-                                !failedPrompt.isNullOrBlank()
-                            ) {
-                                val fallback = AiEngine.individualEngines
-                                    .firstOrNull {
-                                        it != engine && securePreferences.hasKeyForEngine(it)
-                                    }
-                                if (fallback != null) {
-                                    _quotaFailoverPrompt.value = QuotaFailoverPrompt(
-                                        failedMessage = MessageEntity(
-                                            id = errorId,
-                                            conversationId = conversationId,
-                                            role = ChatRepository.ROLE_ERROR,
-                                            content = event.message,
-                                            errorType = event.type.name,
-                                            failedPrompt = failedPrompt,
-                                            failedImagePath = failedImagePath,
-                                            engine = engine.id,
-                                            timestamp = System.currentTimeMillis()
-                                        ),
-                                        fallbackEngine = fallback
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (buffer.isEmpty() || buffer.toString().trim().equals("null", ignoreCase = true)) {
+            withContext(NonCancellable) {
+                val partial = visibleReply(buffer.toString(), final = true)
+                if (partial.isBlank() || partial.trim().equals("null", ignoreCase = true)) {
                     repository.deleteMessage(placeholderId)
                 } else {
                     repository.updateModelMessage(
-                        messageId = placeholderId,
-                        content = buffer.toString(),
-                        isStreaming = false
-                    )
-                }
-                _lastErrorType.value = ChatErrorType.API_ERROR
-                repository.insertErrorMessage(
-                    conversationId = conversationId,
-                    errorText = "انقطع الرد قبل اكتماله: ${e.localizedMessage ?: "خطأ غير متوقع"}",
-                    errorType = ChatErrorType.API_ERROR,
-                    failedPrompt = failedPrompt,
-                    failedImagePath = failedImagePath,
-                    engine = engine
-                )
-            } finally {
-                if (generation == streamGeneration) {
-                    slowWaitingJob?.cancel()
-                    _isStreaming.value = false
-                    _hasReceivedFirstToken.value = false
-                    _isSlowWaiting.value = false
-                }
-                if (buffer.isNotEmpty() && !buffer.toString().trim().equals("null", ignoreCase = true)) {
-                    repository.updateModelMessage(
-                        messageId = placeholderId,
-                        content = buffer.toString(),
-                        isStreaming = false
+                        placeholderId, "$partial\n\n[وقّفت الرد هنا]", false
                     )
                 }
             }
+            throw e
+        } catch (e: Exception) {
+            outcome = TurnOutcome(
+                ChatErrorType.API_ERROR,
+                "انقطع الرد قبل اكتماله: ${e.localizedMessage ?: "خطأ غير متوقع"}"
+            )
         }
+
+        val visible = visibleReply(buffer.toString(), final = true)
+        val empty = visible.isBlank() || visible.trim().equals("null", ignoreCase = true)
+        if (outcome.succeeded && empty) {
+            outcome = TurnOutcome(
+                ChatErrorType.API_ERROR,
+                "${engine.displayName} رجّع رد فارغ. جرّب مرة أخرى، وإذا عاودها شوف اسم النموذج في الإعدادات."
+            )
+        }
+        if (empty) {
+            repository.deleteMessage(placeholderId)
+        } else {
+            repository.updateModelMessage(placeholderId, visible, false)
+        }
+        if (outcome.succeeded) {
+            if (isPlayfulReply(buffer.toString())) triggerLaugh(engine)
+        } else {
+            setConfusion(engine, outcome.errorType ?: ChatErrorType.API_ERROR)
+        }
+        return outcome
     }
 
+    /**
+     * Strips the hidden laugh marker before display and storage. While tokens
+     * are still arriving it also holds back a partial marker at the end, so
+     * «[[MIDO_» never flashes on screen.
+     */
+    private fun visibleReply(raw: String, final: Boolean = false): String {
+        var text = raw.replace(LAUGH_MARKER, "")
+        if (!final) {
+            val longest = minOf(LAUGH_MARKER.length - 1, text.length)
+            for (length in longest downTo 1) {
+                if (text.endsWith(LAUGH_MARKER.substring(0, length))) {
+                    text = text.dropLast(length)
+                    break
+                }
+            }
+        }
+        return text.trimEnd()
+    }
+
+    /** The marker, or laughter actually written in the reply. No extra API call. */
+    private fun isPlayfulReply(raw: String): Boolean =
+        raw.contains(LAUGH_MARKER) || LAUGHTER_REGEX.containsMatchIn(raw)
+
+    private suspend fun transcriptFor(
+        conversationId: Long,
+        cutoffUserMessageId: Long
+    ): List<MessageEntity> = boundedTranscript(
+        repository.getMessagesOnce(conversationId).filter {
+            it.role != ChatRepository.ROLE_USER || it.id <= cutoffUserMessageId
+        }
+    )
+
+    /**
+     * Builds the prompt history from a budget instead of the whole chat.
+     * Mido's latest message and everything after it always travel; earlier
+     * turns fill what's left of roughly 12,000 characters newest-first. A long
+     * exchange shrinks the per-message cap rather than dropping a colleague,
+     * because a discussion where one engine silently disappears is worse than
+     * one where its reply is truncated. The database keeps the full text, and
+     * only the newest attachment is re-encoded.
+     */
+    private fun boundedTranscript(all: List<MessageEntity>): List<MessageEntity> {
+        val usable = all.filter {
+            (it.role == ChatRepository.ROLE_USER || it.role == ChatRepository.ROLE_MODEL) &&
+                !it.isStreaming &&
+                (it.content.isNotBlank() || !it.imagePath.isNullOrBlank()) &&
+                !it.content.trim().equals("null", ignoreCase = true)
+        }
+        if (usable.isEmpty()) return usable
+
+        val latestUserIndex = usable.indexOfLast { it.role == ChatRepository.ROLE_USER }
+        val mandatoryRaw = if (latestUserIndex >= 0) {
+            usable.subList(latestUserIndex, usable.size)
+        } else {
+            usable.takeLast(1)
+        }
+        val earlierRaw = if (latestUserIndex >= 0) {
+            usable.subList(0, latestUserIndex)
+        } else {
+            usable.dropLast(1)
+        }
+
+        val modelCount = mandatoryRaw.count { it.role == ChatRepository.ROLE_MODEL }
+        val userChars = mandatoryRaw
+            .filter { it.role == ChatRepository.ROLE_USER }
+            .sumOf { it.content.length.coerceAtMost(PROMPT_MESSAGE_CAP) }
+        val modelCap = if (modelCount == 0) {
+            PROMPT_MESSAGE_CAP
+        } else {
+            ((PROMPT_TRANSCRIPT_BUDGET - userChars) / modelCount)
+                .coerceIn(PROMPT_MESSAGE_FLOOR, PROMPT_MESSAGE_CAP)
+        }
+        val mandatory = mandatoryRaw.map {
+            capForPrompt(
+                it,
+                if (it.role == ChatRepository.ROLE_MODEL) modelCap else PROMPT_MESSAGE_CAP
+            )
+        }
+
+        var budget = PROMPT_TRANSCRIPT_BUDGET - mandatory.sumOf { it.content.length }
+        val earlier = mutableListOf<MessageEntity>()
+        var droppedOlder = false
+        for (message in earlierRaw.asReversed()) {
+            val capped = capForPrompt(message, PROMPT_MESSAGE_CAP)
+            if (capped.content.length <= budget) {
+                earlier.add(capped)
+                budget -= capped.content.length
+            } else {
+                droppedOlder = true
+            }
+        }
+        earlier.reverse()
+
+        var result = earlier + mandatory
+        val latestAttachmentId = result.lastOrNull { !it.imagePath.isNullOrBlank() }?.id
+        result = result.map {
+            if (it.id == latestAttachmentId) it else it.copy(imagePath = null)
+        }
+        if (droppedOlder) {
+            result = listOf(
+                MessageEntity(
+                    conversationId = usable.first().conversationId,
+                    role = ChatRepository.ROLE_USER,
+                    content = "[ملاحظة من التطبيق: حُذفت رسائل أقدم من هذا النص باش يبقى الطلب في حدود معقولة. اللي تحت هو أحدث ما يهم، فما تدّعيش بلي شفت اللي تحذف.]",
+                    engine = null,
+                    timestamp = 0L
+                )
+            ) + result
+        }
+        return result
+    }
+
+    private fun capForPrompt(message: MessageEntity, cap: Int): MessageEntity =
+        if (message.content.length <= cap) {
+            message
+        } else {
+            message.copy(
+                content = message.content.take(cap) +
+                    "\n…[مختصرة في هذا الطلب برك، والكاملة محفوظة عند ميدو]"
+            )
+        }
+
+    // ---------------------------------------------------------------------
+    // Retry, stopping and launch cleanup
+    // ---------------------------------------------------------------------
+
     fun retryErrorMessage(errorMessage: MessageEntity, withEngine: AiEngine? = null) {
-        if (_isStreaming.value) return
         val convId = errorMessage.conversationId
-        val targetEngine = withEngine ?: errorMessage.engine?.let { AiEngine.fromId(it) } ?: selectedEngine.value
+        val requested = withEngine
+            ?: errorMessage.engine?.let { AiEngine.fromId(it) }
+            ?: selectedEngine.value
+        val targetEngine = if (requested.isSingleEngine) requested else AiEngine.GEMINI
         _lastErrorType.value = null
 
         viewModelScope.launch {
             repository.deleteMessage(errorMessage.id)
+            val conversation = repository.getConversation(convId)
+            val inGroup = conversation?.engine == AiEngine.GROUP.id
             val history = repository.getMessagesOnce(convId)
             val hasUserPromptAlready = history.lastOrNull()?.role == ChatRepository.ROLE_USER
-            if (!hasUserPromptAlready && (!errorMessage.failedPrompt.isNullOrBlank() || errorMessage.failedImagePath != null)) {
-                repository.insertUserMessage(
+            var cutoff = Long.MAX_VALUE
+            if (!hasUserPromptAlready &&
+                (!errorMessage.failedPrompt.isNullOrBlank() || errorMessage.failedImagePath != null)
+            ) {
+                cutoff = repository.insertUserMessage(
                     conversationId = convId,
                     text = errorMessage.failedPrompt.orEmpty(),
                     imagePath = errorMessage.failedImagePath,
-                    engine = selectedEngine.value
+                    engine = if (inGroup) AiEngine.GROUP else selectedEngine.value
                 )
             }
-
-            launchStreamForEngine(
-                conversationId = convId,
-                engine = targetEngine,
-                failedPrompt = errorMessage.failedPrompt,
-                failedImagePath = errorMessage.failedImagePath
+            if (!securePreferences.hasKeyForEngine(targetEngine)) {
+                setConfusion(targetEngine, ChatErrorType.NO_KEY)
+                repository.insertErrorMessage(
+                    conversationId = convId,
+                    errorText = "ما كانش مفتاح ${targetEngine.displayName} في الإعدادات، فما قدرناش نعاودوا المحاولة.",
+                    errorType = ChatErrorType.NO_KEY,
+                    failedPrompt = errorMessage.failedPrompt,
+                    failedImagePath = errorMessage.failedImagePath,
+                    engine = targetEngine
+                )
+                return@launch
+            }
+            submitChatRequest(
+                ChatRequest(
+                    conversationId = convId,
+                    engine = targetEngine,
+                    baseSystemPrompt = if (inGroup) {
+                        groupSystemPrompt(targetEngine, answerRound = false, targeted = true)
+                    } else {
+                        soloSystemPrompt(targetEngine)
+                    },
+                    label = "يعاود المحاولة…",
+                    failedPrompt = errorMessage.failedPrompt,
+                    failedImagePath = errorMessage.failedImagePath,
+                    cutoffUserMessageId = cutoff,
+                    allowFailover = !inGroup
+                )
             )
         }
     }
 
+    /** Cancels only this engine's job, whether it's a task, a turn or a chat reply. */
+    fun stopEngineTask(engine: AiEngine) {
+        engineJobs[engine]?.cancel()
+    }
+
+    fun stopDiscussion() {
+        discussionQueue.clear()
+        discussionJob?.cancel()
+    }
+
+    /**
+     * The composer's stop: the discussion and the chat replies, plus anything
+     * queued behind them. Assigned tasks keep running on purpose — they have
+     * their own per-engine stop buttons, and killing a task Mido set going
+     * because he stopped a discussion would be a surprise.
+     */
     fun stopStreaming() {
-        streamGeneration++
-        streamJob?.cancel()
-        streamJob = null
-        slowWaitingJob?.cancel()
-        slowWaitingJob = null
-        _isStreaming.value = false
-        _hasReceivedFirstToken.value = false
-        _isSlowWaiting.value = false
-        _groupRoundInfo.value = null
+        stopDiscussion()
+        chatQueues.clear()
+        engineWork.filterValues { it.kind == WorkKind.CHAT }.keys.toList()
+            .forEach { engineJobs[it]?.cancel() }
         _quotaFailoverPrompt.value = null
+    }
+
+    private fun stopAllWork() {
+        stopDiscussion()
+        chatQueues.clear()
+        engineJobs.values.toList().forEach { it.cancel() }
+    }
+
+    /** Deleting a chat stops the work in that chat and leaves the rest alone. */
+    private fun cancelWorkInConversation(conversationId: Long) {
+        discussionQueue.removeAll { it.conversationId == conversationId }
+        if (discussionConversationId == conversationId) discussionJob?.cancel()
+        chatQueues.values.forEach { queue ->
+            queue.removeAll { it.conversationId == conversationId }
+        }
+        engineWork.filterValues { it.conversationId == conversationId }.keys.toList()
+            .forEach { engineJobs[it]?.cancel() }
+    }
+
+    /**
+     * A task that died with the process must not leave a message streaming
+     * forever. ChatDao has no query for this and that file isn't mine to edit
+     * in this pass, so the discovery is one read-only SQL query and every write
+     * goes back through the repository, which keeps Room's flows honest. A DAO
+     * query should replace the SELECT when someone next owns that file.
+     */
+    private fun markStaleStreamingMessages() {
+        viewModelScope.launch {
+            try {
+                val stale = withContext(Dispatchers.IO) {
+                    val found = mutableListOf<MessageEntity>()
+                    database.openHelper.writableDatabase.query(
+                        "SELECT id, conversationId, content, engine FROM messages WHERE isStreaming = 1"
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            found.add(
+                                MessageEntity(
+                                    id = cursor.getLong(0),
+                                    conversationId = cursor.getLong(1),
+                                    role = ChatRepository.ROLE_MODEL,
+                                    content = cursor.getString(2).orEmpty(),
+                                    engine = if (cursor.isNull(3)) null else cursor.getString(3),
+                                    isStreaming = true
+                                )
+                            )
+                        }
+                    }
+                    found
+                }
+                for (message in stale) {
+                    val engine = AiEngine.fromId(message.engine)
+                        .takeIf { it.isSingleEngine } ?: AiEngine.GEMINI
+                    val latestUser = repository.getMessagesOnce(message.conversationId)
+                        .filter { it.role == ChatRepository.ROLE_USER && it.id < message.id }
+                        .lastOrNull()
+                    if (message.content.isBlank()) {
+                        repository.deleteMessage(message.id)
+                    } else {
+                        repository.updateModelMessage(
+                            message.id,
+                            message.content + "\n\n⚠️ انقطع الرد هنا، لأن التطبيق تسكّر وهو يخدم.",
+                            false
+                        )
+                    }
+                    repository.insertErrorMessage(
+                        conversationId = message.conversationId,
+                        errorText = "خدمة ${engine.displayName} توقفت في النص لأن التطبيق تسكّر، فما خلّيناهاش معلّقة كأنها ما زالت تكتب. تقدر تعاود المحاولة.",
+                        errorType = ChatErrorType.API_ERROR,
+                        failedPrompt = latestUser?.content,
+                        failedImagePath = latestUser?.imagePath,
+                        engine = engine
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Cleanup must never stop the app opening.
+            }
+        }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch { updateManager.checkForUpdates(isManualCheck = true) }
+    }
+
+    fun downloadUpdate(info: UpdateInfo) {
+        viewModelScope.launch { updateManager.downloadAndInstallApk(info) }
+    }
+
+    fun dismissUpdate() {
+        updateManager.dismissUpdate()
+    }
+
+    private suspend fun buildEnrichedSystemPrompt(base: String): String {
+        val sb = StringBuilder(base)
+        sb.append("\n").append(languageDialect.value.promptInstruction)
+        sb.append(
+            "\n\nإذا كان ردّك هذا فيه مزاح حقيقي ولا ضحكة طبيعية — نكتة، تعليق يضحّك، مزاح مع ميدو — اختمو بالعلامة " +
+                LAUGH_MARKER +
+                " وحدها في آخر سطر، بلا ما تذكرها ولا تشرحها. ما تستعملهاش في الردود العادية ولا التقنية ولا الجدية، حتى لو كانت ودودة."
+        )
+
+        // Inject saved memories
+        val savedNotes = repository.getMemoriesOnce()
+        if (savedNotes.isNotEmpty()) {
+            sb.append("\n\n[معلومات وتفضيلات يتذكرها النظام عن المستخدم]:\n")
+            savedNotes.forEach { sb.append("- ").append(it.note).append("\n") }
+        }
+        return sb.toString()
+    }
+
+    private companion object {
+        const val LAUGH_MARKER = "[[MIDO_LAUGH]]"
+        // Written laughter only. A lone 😄 is just friendliness, not a laugh.
+        val LAUGHTER_REGEX = Regex("😂|🤣|ه{4,}|(ها){3,}|(ha){3,}", RegexOption.IGNORE_CASE)
+        const val PROMPT_TRANSCRIPT_BUDGET = 12_000
+        const val PROMPT_MESSAGE_CAP = 1_500
+        const val PROMPT_MESSAGE_FLOOR = 300
+        const val SLOW_WAITING_MS = 1_400L
+        const val CONFUSION_TIMEOUT_MS = 10_000L
+        // Longer than a laugh clip needs, short enough that she is back to
+        // normal by the time Mido has read the joke. The player also hands
+        // back on completion, since LAUGHING doesn't loop.
+        const val LAUGH_TIMEOUT_MS = 4_500L
+        const val TYPING_IDLE_MS = 2_800L
     }
 
     suspend fun testConnection(engine: AiEngine, apiKeyOverride: String? = null): Result<String> {
@@ -1018,7 +1849,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearAllData() {
-        stopStreaming()
+        stopAllWork()
         voiceInputManager.stopListening()
         viewModelScope.launch {
             _currentConversationId.value = null
@@ -1033,9 +1864,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        streamJob?.cancel()
+        stopAllWork()
         tapReactionJob?.cancel()
-        slowWaitingJob?.cancel()
+        typingJob?.cancel()
         voiceInputManager.stopListening()
     }
 }

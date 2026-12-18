@@ -257,13 +257,16 @@ class OpenAiCompatibleStreamingClient(
                 msg.role == ChatRepository.ROLE_USER ||
                 msg.engine != engine.id
             ) "user" else "assistant"
-            val baseText = if (
-                msg.role == ChatRepository.ROLE_MODEL &&
-                msg.engine != engine.id
-            ) {
-                "[${AiEngine.fromId(msg.engine).displayName}]: ${msg.content}"
-            } else {
-                msg.content
+            // Group transcripts name everybody. Without [ميدو] the engine
+            // can't tell the user apart from a colleague, since colleagues
+            // also arrive in the user role. Its own replies stay unlabelled
+            // because they already carry the assistant role.
+            val baseText = when {
+                msg.role == ChatRepository.ROLE_USER && msg.engine == AiEngine.GROUP.id ->
+                    "[ميدو]: ${msg.content.ifBlank { "[مرفق]" }}"
+                msg.role == ChatRepository.ROLE_MODEL && msg.engine != engine.id ->
+                    "[${AiEngine.fromId(msg.engine).displayName}]: ${msg.content}"
+                else -> msg.content
             }
             val imagePath = msg.imagePath
             val text = if (!imagePath.isNullOrBlank() && File(imagePath).exists()) {

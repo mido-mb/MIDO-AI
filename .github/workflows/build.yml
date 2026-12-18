@@ -95,6 +95,7 @@ jobs:
           PY
 
       - name: Publish fixed release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -105,6 +106,7 @@ jobs:
           fi
 
       - name: Commit version.json without retriggering
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
