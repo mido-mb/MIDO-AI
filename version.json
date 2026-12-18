@@ -1,8 +1,8 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0",
+  "versionCode": 2,
+  "versionName": "2.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk",
-  "apkSha256": "b58308cc818516d9b472795026621a224c9c350a85fd51bade2c94e554131eb6",
-  "changelog": "chore(build): remove unused foojay toolchains resolver plugin",
+  "apkSha256": "6f26ef4b7fb5178c0e23f4f6bf2bac96d03cb64b98dccce0c95ba761a8699a8c",
+  "changelog": "Release MIDO AI version 2 (32 clips, per-engine states)",
   "mandatory": false
 }
