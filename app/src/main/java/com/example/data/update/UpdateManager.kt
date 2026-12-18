@@ -56,7 +56,11 @@ class UpdateManager(private val context: Context) {
 
     companion object {
         const val UPDATE_JSON_URL = "https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/version.json"
+        private const val PREFS_UPDATE = "mido_update_prefs"
+        private const val KEY_DISMISSED_VERSION = "dismissed_version_code"
     }
+
+    private val updatePrefs = context.getSharedPreferences(PREFS_UPDATE, Context.MODE_PRIVATE)
 
     private val httpClient = OkHttpClient.Builder()
         .followRedirects(true)
@@ -71,12 +75,7 @@ class UpdateManager(private val context: Context) {
     fun getCurrentVersionCode(): Int {
         return runCatching {
             val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                packageInfo.longVersionCode.toInt()
-            } else {
-                @Suppress("DEPRECATION")
-                packageInfo.versionCode
-            }
+            packageInfoVersionCode(packageInfo)
         }.getOrDefault(1)
     }
 
@@ -87,12 +86,30 @@ class UpdateManager(private val context: Context) {
         }.getOrDefault("1.0")
     }
 
+    fun isVersionDismissed(versionCode: Int): Boolean {
+        return updatePrefs.getInt(KEY_DISMISSED_VERSION, -1) == versionCode
+    }
+
     fun canRequestPackageInstalls(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.packageManager.canRequestPackageInstalls()
         } else {
             true
         }
+    }
+
+    private fun packageInfoVersionCode(packageInfo: PackageInfo): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.longVersionCode.toInt()
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.versionCode
+        }
+    }
+
+    private fun appendCacheBuster(url: String): String {
+        val sep = if (url.contains('?')) '&' else '?'
+        return "${url}${sep}t=${System.currentTimeMillis()}"
     }
 
     suspend fun checkForUpdates(isManualCheck: Boolean = false) = withContext(Dispatchers.IO) {
@@ -105,8 +122,7 @@ class UpdateManager(private val context: Context) {
         }
 
         try {
-            // Bust GitHub Raw CDN cache so newly pushed version.json appears immediately.
-            val freshUrl = "$UPDATE_JSON_URL?t=${System.currentTimeMillis()}"
+            val freshUrl = appendCacheBuster(UPDATE_JSON_URL)
             val request = Request.Builder()
                 .url(freshUrl)
                 .header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -155,6 +171,10 @@ class UpdateManager(private val context: Context) {
 
                 val currentCode = getCurrentVersionCode()
                 if (serverCode > currentCode) {
+                    // On automatic check, respect user's postponement for optional updates.
+                    if (!isManualCheck && !mandatory && isVersionDismissed(serverCode)) {
+                        return@withContext
+                    }
                     val info = UpdateInfo(
                         versionCode = serverCode,
                         versionName = serverName.ifBlank { serverCode.toString() },
@@ -164,8 +184,9 @@ class UpdateManager(private val context: Context) {
                         apkSha256 = apkSha256
                     )
                     _uiState.value = UpdateUiState.UpdateAvailable(info)
-                } else if (isManualCheck) {
-                    _uiState.value = UpdateUiState.UpToDate
+                } else {
+                    updatePrefs.edit().remove(KEY_DISMISSED_VERSION).apply()
+                    _uiState.value = if (isManualCheck) UpdateUiState.UpToDate else UpdateUiState.Idle
                 }
             }
         } catch (_: Exception) {
@@ -183,6 +204,13 @@ class UpdateManager(private val context: Context) {
             return@withContext
         }
 
+        val currentCode = getCurrentVersionCode()
+        val currentName = getCurrentVersionName()
+        if (info.versionCode <= currentCode) {
+            _uiState.value = UpdateUiState.UpToDate
+            return@withContext
+        }
+
         _uiState.value = UpdateUiState.Downloading(
             progressPercent = 0,
             bytesDownloaded = 0,
@@ -191,7 +219,6 @@ class UpdateManager(private val context: Context) {
         )
 
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // Clean up stale APK/part files before downloading a fresh copy.
         updatesDir.listFiles()?.forEach { oldFile ->
             if (oldFile.isFile) runCatching { oldFile.delete() }
         }
@@ -199,9 +226,12 @@ class UpdateManager(private val context: Context) {
         val finalApkFile = File(updatesDir, "mido_ai_v${info.versionCode}.apk")
 
         try {
+            // Bust GitHub Releases CDN cache so a freshly uploaded APK is always fetched.
+            val freshApkUrl = appendCacheBuster(info.apkUrl)
             val request = Request.Builder()
-                .url(info.apkUrl)
-                .header("Cache-Control", "no-cache")
+                .url(freshApkUrl)
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .header("Pragma", "no-cache")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
@@ -270,11 +300,52 @@ class UpdateManager(private val context: Context) {
                     if (!actualHash.equals(info.apkSha256, ignoreCase = true)) {
                         runCatching { partFile.delete() }
                         _uiState.value = UpdateUiState.Error(
-                            "فشل التحقق من بصمة ملف التحديث (SHA-256).",
+                            "فشل التحقق من بصمة ملف التحديث (SHA-256). ربما ما زال الخادم يرفع النسخة الجديدة.",
                             retryInfo = info
                         )
                         return@withContext
                     }
+                }
+
+                // Critical anti-loop guard: inspect the downloaded APK's package name & real versionCode
+                // before allowing installation so a stale cached APK can NEVER reinstall the same version.
+                val archiveInfo = readArchivePackageInfo(partFile)
+                if (archiveInfo == null) {
+                    runCatching { partFile.delete() }
+                    _uiState.value = UpdateUiState.Error(
+                        "تعذّر قراءة ملف التحديث المحمّل. أعد المحاولة لاحقاً.",
+                        retryInfo = info
+                    )
+                    return@withContext
+                }
+
+                if (archiveInfo.packageName != context.packageName) {
+                    runCatching { partFile.delete() }
+                    _uiState.value = UpdateUiState.Error(
+                        "حزمة ملف التحديث لا تطابق التطبيق المثبت.",
+                        retryInfo = info
+                    )
+                    return@withContext
+                }
+
+                val archiveCode = packageInfoVersionCode(archiveInfo)
+                val archiveName = archiveInfo.versionName ?: archiveCode.toString()
+                if (archiveCode <= currentCode) {
+                    runCatching { partFile.delete() }
+                    _uiState.value = UpdateUiState.Error(
+                        "ملف التحديث على الخادم ما زال قديماً (v$archiveName / $archiveCode) وهو نفس إصدارك الحالي (v$currentName / $currentCode) أو أقدم. انتظر اكتمال بناء التحديث الجديد ثم أعد الفحص.",
+                        retryInfo = info
+                    )
+                    return@withContext
+                }
+
+                if (archiveCode < info.versionCode) {
+                    runCatching { partFile.delete() }
+                    _uiState.value = UpdateUiState.Error(
+                        "ملف التحديث المتاح للتحميل (v$archiveName / $archiveCode) أقدم من الإصدار المعلن (v${info.versionName} / ${info.versionCode}). انتظر دقيقة حتى يكتمل رفع النسخة الجديدة ثم أعد المحاولة.",
+                        retryInfo = info
+                    )
+                    return@withContext
                 }
 
                 if (!hasMatchingSigningCertificate(partFile)) {
@@ -292,7 +363,7 @@ class UpdateManager(private val context: Context) {
 
                 _uiState.value = UpdateUiState.DownloadReady(
                     apkFile = readyFile,
-                    info = info,
+                    info = info.copy(versionCode = archiveCode, versionName = archiveName),
                     needsInstallPermission = needsPermission
                 )
 
@@ -307,6 +378,13 @@ class UpdateManager(private val context: Context) {
                 retryInfo = info
             )
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readArchivePackageInfo(apkFile: File): PackageInfo? {
+        return runCatching {
+            context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        }.getOrNull()
     }
 
     private fun hasMatchingSigningCertificate(apkFile: File): Boolean {
@@ -344,7 +422,9 @@ class UpdateManager(private val context: Context) {
     @Suppress("DEPRECATION")
     private fun extractSignatureHashes(info: PackageInfo): Set<String> {
         val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
+            val signingInfo = info.signingInfo
+            signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
+                ?: signingInfo?.signingCertificateHistory
         } else {
             info.signatures
         } ?: return emptySet()
@@ -358,6 +438,15 @@ class UpdateManager(private val context: Context) {
     fun installApk(apkFile: File) {
         if (!apkFile.exists() || apkFile.length() <= 0L) {
             _uiState.value = UpdateUiState.Error("ملف التحديث غير موجود. يرجى إعادة التحميل.")
+            return
+        }
+
+        val archiveInfo = readArchivePackageInfo(apkFile)
+        if (archiveInfo == null || archiveInfo.packageName != context.packageName ||
+            packageInfoVersionCode(archiveInfo) <= getCurrentVersionCode()
+        ) {
+            runCatching { apkFile.delete() }
+            _uiState.value = UpdateUiState.Error("ملف التحديث قديم أو لا يطابق التطبيق الحالي. أعد الفحص لاحقاً.")
             return
         }
 
@@ -403,8 +492,9 @@ class UpdateManager(private val context: Context) {
 
     fun dismissUpdate() {
         val current = _uiState.value
-        if (current is UpdateUiState.UpdateAvailable && current.info.mandatory) {
-            return
+        if (current is UpdateUiState.UpdateAvailable) {
+            if (current.info.mandatory) return
+            updatePrefs.edit().putInt(KEY_DISMISSED_VERSION, current.info.versionCode).apply()
         }
         _uiState.value = UpdateUiState.Idle
     }

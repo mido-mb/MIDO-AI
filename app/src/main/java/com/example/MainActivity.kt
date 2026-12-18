@@ -90,11 +90,16 @@ class MainActivity : ComponentActivity() {
             ) {
                 val navController = rememberNavController()
 
-                // Automatically show UpdateScreen when older app detects a newer release
+                // Automatically show UpdateScreen only when a truly newer version is available
                 LaunchedEffect(updateState, showWelcomeOverlay, hasCompletedOnboarding) {
                     if (showWelcomeOverlay) return@LaunchedEffect
                     val available = updateState as? UpdateUiState.UpdateAvailable ?: return@LaunchedEffect
+                    val currentCode = chatViewModel.updateManager.getCurrentVersionCode()
+                    if (available.info.versionCode <= currentCode) return@LaunchedEffect
                     if (!available.info.mandatory && !hasCompletedOnboarding) return@LaunchedEffect
+                    if (!available.info.mandatory && chatViewModel.updateManager.isVersionDismissed(available.info.versionCode)) {
+                        return@LaunchedEffect
+                    }
                     if (available.info.mandatory || available.info.versionCode != autoPresentedUpdateVersion) {
                         autoPresentedUpdateVersion = available.info.versionCode
                         navController.navigate(ROUTE_UPDATES) {
