@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.InstallMobile
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
@@ -50,17 +53,19 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.update.UpdateManager
 import com.example.data.update.UpdateUiState
 import com.example.ui.ChatViewModel
 import com.example.ui.theme.LocalMidoPalette
@@ -71,6 +76,7 @@ fun UpdateScreen(
     onDismiss: () -> Unit
 ) {
     val palette = LocalMidoPalette.current
+    val context = LocalContext.current
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -98,37 +104,21 @@ fun UpdateScreen(
         }
     }
 
-    val characterRes = when (updateState) {
-        is UpdateUiState.Error -> R.drawable.char_gemini_error
-        is UpdateUiState.Checking, is UpdateUiState.Downloading -> R.drawable.char_gemini_waiting
-        else -> R.drawable.img_welcome_hero
-    }
-    val useSoftLightBlueHeader = updateState !is UpdateUiState.Error &&
-        updateState !is UpdateUiState.Checking &&
-        updateState !is UpdateUiState.Downloading
+    // Keep the clean welcome-screen character in the update screen header without overlapping the top badge.
+    val characterRes = R.drawable.char_gemini_idle
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.surface0)
     ) {
-        // Stage header with bottom-anchored character (head + upper body)
+        // Stage header with bottom-anchored clean welcome character
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(250.dp)
+                .height(260.dp)
                 .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
-                .background(
-                    if (useSoftLightBlueHeader) {
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF89D3F8), Color(0xFF89D3F8))
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(palette.stageBlue, palette.stageBlue.copy(alpha = 0.88f))
-                        )
-                    }
-                )
+                .background(Color(0xFF89D3F8))
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
             Image(
@@ -137,8 +127,8 @@ fun UpdateScreen(
                 alignment = Alignment.BottomCenter,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .size(210.dp)
+                    .fillMaxSize()
+                    .padding(top = 48.dp)
             )
 
             Row(
@@ -167,8 +157,9 @@ fun UpdateScreen(
                 }
 
                 Surface(
-                    color = Color.Black.copy(alpha = 0.22f),
-                    shape = RoundedCornerShape(50.dp)
+                    color = Color.Black.copy(alpha = 0.36f),
+                    shape = RoundedCornerShape(50.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.40f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -447,6 +438,19 @@ fun UpdateScreen(
                 }
 
                 is UpdateUiState.Error -> {
+                    val manualDownloadUrl = state.retryInfo?.apkUrl
+                        ?.takeIf { it.startsWith("https://") }
+                        ?: UpdateManager.LATEST_APK_URL
+                    val openManualDownload: () -> Unit = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(manualDownloadUrl)).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
+                            )
+                        }
+                    }
+
                     Surface(
                         color = palette.errorSurface,
                         shape = RoundedCornerShape(18.dp),
@@ -461,21 +465,23 @@ fun UpdateScreen(
                         )
                     }
 
-                    state.retryInfo?.let { retryInfo ->
-                        Button(
-                            onClick = { viewModel.downloadUpdate(retryInfo) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.stageBlue,
-                                contentColor = palette.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("retry_download_update_button")
-                        ) {
-                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("إعادة تحميل التحديث", fontWeight = FontWeight.Bold)
+                    if (!state.isSignatureMismatch) {
+                        state.retryInfo?.let { retryInfo ->
+                            Button(
+                                onClick = { viewModel.downloadUpdate(retryInfo) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.stageBlue,
+                                    contentColor = palette.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("retry_download_update_button")
+                            ) {
+                                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("إعادة تحميل التحديث", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
@@ -484,10 +490,43 @@ fun UpdateScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .testTag("recheck_update_button")
                     ) {
                         Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("إعادة الفحص")
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = openManualDownload,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (state.isSignatureMismatch) palette.stageBlue else palette.surface2,
+                                contentColor = if (state.isSignatureMismatch) palette.onPrimary else palette.textPrimary
+                            ),
+                            border = if (state.isSignatureMismatch) null else BorderStroke(1.dp, palette.outlinePrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("manual_update_button")
+                        ) {
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("تحديث يدوي", fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "يجب إلغاء تثبيت النسخة القديمة وتحميل الجديدة",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textSecondary
+                            ),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
 

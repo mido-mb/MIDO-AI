@@ -37,7 +37,8 @@ sealed class UpdateUiState {
     object UpToDate : UpdateUiState()
     data class Error(
         val message: String,
-        val retryInfo: UpdateInfo? = null
+        val retryInfo: UpdateInfo? = null,
+        val isSignatureMismatch: Boolean = false
     ) : UpdateUiState()
     data class Downloading(
         val progressPercent: Int,
@@ -56,6 +57,7 @@ class UpdateManager(private val context: Context) {
 
     companion object {
         const val UPDATE_JSON_URL = "https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/version.json"
+        const val LATEST_APK_URL = "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk"
         private const val PREFS_UPDATE = "mido_update_prefs"
         private const val KEY_DISMISSED_VERSION = "dismissed_version_code"
     }
@@ -361,8 +363,9 @@ class UpdateManager(private val context: Context) {
                 if (!hasMatchingSigningCertificate(partFile)) {
                     runCatching { partFile.delete() }
                     _uiState.value = UpdateUiState.Error(
-                        "توقيع ملف التحديث لا يطابق التطبيق المثبت. تأكد من استخدام نفس مفتاح التوقيع أو احذف النسخة القديمة وثبّت الجديدة يدوياً.",
-                        retryInfo = info
+                        message = "توقيع ملف التحديث لا يطابق التطبيق المثبت. تأكد من استخدام نفس مفتاح التوقيع أو احذف النسخة القديمة وثبّت الجديدة يدوياً.",
+                        retryInfo = info,
+                        isSignatureMismatch = true
                     )
                     return@withContext
                 }
