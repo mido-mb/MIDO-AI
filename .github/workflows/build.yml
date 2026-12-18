@@ -1,0 +1,96 @@
+name: Build and publish MIDO AI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "version.json"
+      - "debug.keystore"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mido-ai-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 37
+        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+
+      - name: Ensure a stable signing keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Prepare APK and version.json
+        id: version
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          test -n "$APK"
+          cp "$APK" MidoAI.apk
+          python3 - <<'PY'
+          import json, os, re
+          s = open('app/build.gradle.kts', encoding='utf-8').read()
+          code = int(re.search(r'versionCode\s*=\s*(\d+)', s).group(1))
+          name = re.search(r'versionName\s*=\s*"([^"]+)"', s).group(1)
+          msg = (os.environ.get('COMMIT_MESSAGE') or '').splitlines()
+          changelog = msg[0].strip() if msg and msg[0].strip() else 'تحسينات عامة وإصلاحات.'
+          data = {
+              "versionCode": code,
+              "versionName": name,
+              "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk",
+              "changelog": changelog.replace('[mandatory]', '').strip(),
+              "mandatory": '[mandatory]' in changelog,
+          }
+          open('version.json','w',encoding='utf-8').write(json.dumps(data, ensure_ascii=False, indent=2)+'\n')
+          print(data)
+          PY
+
+      - name: Publish fixed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view apk-latest >/dev/null 2>&1; then
+            gh release upload apk-latest MidoAI.apk --clobber
+          else
+            gh release create apk-latest MidoAI.apk --title "MIDO AI" --notes "Latest MIDO AI APK"
+          fi
+
+      - name: Commit version.json and stable keystore without retriggering
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.json debug.keystore
+          if git diff --cached --quiet; then
+            echo "No metadata changes"
+          else
+            git commit -m "chore: publish version.json [skip ci]"
+            git push
+          fi
