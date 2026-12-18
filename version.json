@@ -1,0 +1,8 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk",
+  "apkSha256": "b58308cc818516d9b472795026621a224c9c350a85fd51bade2c94e554131eb6",
+  "changelog": "chore(build): remove unused foojay toolchains resolver plugin",
+  "mandatory": false
+}
