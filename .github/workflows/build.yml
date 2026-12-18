@@ -115,5 +115,6 @@ jobs:
             echo "No metadata changes"
           else
             git commit -m "chore: publish version.json [skip ci]"
+            git pull --rebase origin main || true
             git push
           fi

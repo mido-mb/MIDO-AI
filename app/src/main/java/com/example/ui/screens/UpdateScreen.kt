@@ -88,9 +88,11 @@ fun UpdateScreen(
     val characterRes = when (updateState) {
         is UpdateUiState.Error -> R.drawable.char_gemini_error
         is UpdateUiState.Checking, is UpdateUiState.Downloading -> R.drawable.char_gemini_waiting
-        is UpdateUiState.UpdateAvailable, is UpdateUiState.DownloadReady -> R.drawable.char_gemini_happy
-        else -> R.drawable.char_gemini_idle
+        else -> R.drawable.img_welcome_hero
     }
+    val useSoftLightBlueHeader = updateState !is UpdateUiState.Error &&
+        updateState !is UpdateUiState.Checking &&
+        updateState !is UpdateUiState.Downloading
 
     Column(
         modifier = Modifier
@@ -104,9 +106,15 @@ fun UpdateScreen(
                 .height(250.dp)
                 .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(BrandBlue, BrandBlue.copy(alpha = 0.88f))
-                    )
+                    if (useSoftLightBlueHeader) {
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF89D3F8), Color(0xFF89D3F8))
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(BrandBlue, BrandBlue.copy(alpha = 0.88f))
+                        )
+                    }
                 )
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
@@ -333,22 +341,38 @@ fun UpdateScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "نسبة التحميل: ${state.progressPercent}%",
+                                text = if (state.progressPercent >= 0) {
+                                    "نسبة التحميل: ${state.progressPercent}%"
+                                } else {
+                                    "جارٍ تحميل التحديث..."
+                                },
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     color = BrandBlue,
                                     fontWeight = FontWeight.Bold
                                 )
                             )
-                            LinearProgressIndicator(
-                                progress = { state.progressPercent / 100f },
-                                color = BrandBlue,
-                                trackColor = palette.surface2,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(50.dp))
-                                    .testTag("update_download_progress")
-                            )
+                            if (state.progressPercent >= 0) {
+                                LinearProgressIndicator(
+                                    progress = { state.progressPercent / 100f },
+                                    color = BrandBlue,
+                                    trackColor = palette.surface2,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50.dp))
+                                        .testTag("update_download_progress")
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    color = BrandBlue,
+                                    trackColor = palette.surface2,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50.dp))
+                                        .testTag("update_download_progress")
+                                )
+                            }
                             val mbDone = state.bytesDownloaded / (1024f * 1024f)
                             val mbTotal = if (state.totalBytes > 0) state.totalBytes / (1024f * 1024f) else 0f
                             Text(
@@ -380,6 +404,13 @@ fun UpdateScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textPrimary
                             )
+                            if (state.needsInstallPermission) {
+                                Text(
+                                    text = "يرجى تفعيل إذن «تثبيت التطبيقات من مصادر غير معروفة» لتطبيق MIDO AI، ثم العودة والضغط على «تثبيت الآن».",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                             Button(
                                 onClick = { viewModel.updateManager.installApk(state.apkFile) },
                                 colors = ButtonDefaults.buttonColors(
@@ -393,7 +424,10 @@ fun UpdateScreen(
                             ) {
                                 Icon(Icons.Outlined.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("تثبيت الآن", fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (state.needsInstallPermission) "منح الإذن والتثبيت" else "تثبيت الآن",
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -414,12 +448,26 @@ fun UpdateScreen(
                         )
                     }
 
-                    Button(
+                    state.retryInfo?.let { retryInfo ->
+                        Button(
+                            onClick = { viewModel.downloadUpdate(retryInfo) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandBlue,
+                                contentColor = NavyText
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("retry_download_update_button")
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("إعادة تحميل التحديث", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    OutlinedButton(
                         onClick = { viewModel.checkForUpdates() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BrandBlue,
-                            contentColor = NavyText
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)

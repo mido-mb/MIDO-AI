@@ -801,7 +801,11 @@ fun SettingsScreen(
                         is UpdateUiState.Checking -> "جاري التحقق من توفر تحديث جديد..."
                         is UpdateUiState.UpToDate -> "أنت تستخدم أحدث إصدار حالياً."
                         is UpdateUiState.UpdateAvailable -> "يتوفر تحديث جديد: \u2066v${state.info.versionName} (${state.info.versionCode})\u2069"
-                        is UpdateUiState.Downloading -> "جاري تحميل التحديث (${state.progressPercent}%)..."
+                        is UpdateUiState.Downloading -> if (state.progressPercent >= 0) {
+                            "جاري تحميل التحديث (${state.progressPercent}%)..."
+                        } else {
+                            "جاري تحميل التحديث..."
+                        }
                         is UpdateUiState.DownloadReady -> "التحديث جاهز للتثبيت."
                         is UpdateUiState.Error -> state.message
                         UpdateUiState.Idle -> null
@@ -842,7 +846,8 @@ fun SettingsScreen(
 
                         if (updateState is UpdateUiState.UpdateAvailable ||
                             updateState is UpdateUiState.Downloading ||
-                            updateState is UpdateUiState.DownloadReady
+                            updateState is UpdateUiState.DownloadReady ||
+                            (updateState as? UpdateUiState.Error)?.retryInfo != null
                         ) {
                             OutlinedButton(
                                 onClick = onOpenUpdates,

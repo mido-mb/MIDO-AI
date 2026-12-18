@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,14 +35,21 @@ sealed class UpdateUiState {
     object Checking : UpdateUiState()
     data class UpdateAvailable(val info: UpdateInfo) : UpdateUiState()
     object UpToDate : UpdateUiState()
-    data class Error(val message: String) : UpdateUiState()
+    data class Error(
+        val message: String,
+        val retryInfo: UpdateInfo? = null
+    ) : UpdateUiState()
     data class Downloading(
         val progressPercent: Int,
         val bytesDownloaded: Long,
         val totalBytes: Long,
         val info: UpdateInfo? = null
     ) : UpdateUiState()
-    data class DownloadReady(val apkFile: File, val info: UpdateInfo) : UpdateUiState()
+    data class DownloadReady(
+        val apkFile: File,
+        val info: UpdateInfo,
+        val needsInstallPermission: Boolean = false
+    ) : UpdateUiState()
 }
 
 class UpdateManager(private val context: Context) {
@@ -50,6 +59,8 @@ class UpdateManager(private val context: Context) {
     }
 
     private val httpClient = OkHttpClient.Builder()
+        .followRedirects(true)
+        .followSslRedirects(true)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
@@ -76,63 +87,86 @@ class UpdateManager(private val context: Context) {
         }.getOrDefault("1.0")
     }
 
+    fun canRequestPackageInstalls(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+    }
+
     suspend fun checkForUpdates(isManualCheck: Boolean = false) = withContext(Dispatchers.IO) {
-        if (_uiState.value is UpdateUiState.Downloading) return@withContext
+        val currentState = _uiState.value
+        if (currentState is UpdateUiState.Downloading) return@withContext
+        if (isManualCheck && currentState is UpdateUiState.Checking) return@withContext
 
         if (isManualCheck) {
             _uiState.value = UpdateUiState.Checking
         }
 
         try {
+            // Bust GitHub Raw CDN cache so newly pushed version.json appears immediately.
+            val freshUrl = "$UPDATE_JSON_URL?t=${System.currentTimeMillis()}"
             val request = Request.Builder()
-                .url(UPDATE_JSON_URL)
-                .header("Cache-Control", "no-cache")
+                .url(freshUrl)
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .header("Pragma", "no-cache")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                if (isManualCheck) {
-                    _uiState.value = UpdateUiState.Error("تعذر التحقق من التحديثات (${response.code}). يرجى المحاولة لاحقاً.")
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    if (isManualCheck) {
+                        _uiState.value = UpdateUiState.Error(
+                            "تعذر التحقق من التحديثات (${response.code}). يرجى المحاولة لاحقاً."
+                        )
+                    }
+                    return@withContext
                 }
-                return@withContext
-            }
 
-            val bodyString = response.body?.string()
-            if (bodyString.isNullOrBlank()) {
-                if (isManualCheck) {
-                    _uiState.value = UpdateUiState.Error("استجابة خادم التحديثات فارغة.")
+                val bodyString = response.body?.string()
+                if (bodyString.isNullOrBlank()) {
+                    if (isManualCheck) {
+                        _uiState.value = UpdateUiState.Error("استجابة خادم التحديثات فارغة.")
+                    }
+                    return@withContext
                 }
-                return@withContext
-            }
 
-            val json = JSONObject(bodyString)
-            val serverCode = json.getInt("versionCode")
-            val serverName = json.optString("versionName", "")
-            val apkUrl = json.getString("apkUrl").trim()
-            val changelog = json.optString("changelog", "تحسينات عامة وإصلاحات في الأداء.")
-            val mandatory = json.optBoolean("mandatory", false)
-            val apkSha256 = json.optString("apkSha256", "").trim().lowercase()
+                val json = JSONObject(bodyString)
+                val serverCode = json.optInt("versionCode", -1)
+                val serverName = json.optString("versionName", "").trim()
+                val apkUrl = json.optString("apkUrl", "").trim()
+                val changelog = json.optString("changelog", "تحسينات عامة وإصلاحات في الأداء.").trim()
+                val mandatory = json.optBoolean("mandatory", false)
+                val apkSha256 = json.optString("apkSha256", "").trim().lowercase()
 
-            if (!apkUrl.startsWith("https://")) {
-                if (isManualCheck) {
-                    _uiState.value = UpdateUiState.Error("رابط التحديث غير آمن.")
+                if (serverCode <= 0 || apkUrl.isBlank()) {
+                    if (isManualCheck) {
+                        _uiState.value = UpdateUiState.Error("بيانات ملف التحديث غير مكتملة.")
+                    }
+                    return@withContext
                 }
-                return@withContext
-            }
 
-            val currentCode = getCurrentVersionCode()
-            if (serverCode > currentCode) {
-                val info = UpdateInfo(
-                    versionCode = serverCode,
-                    versionName = serverName.ifBlank { serverCode.toString() },
-                    apkUrl = apkUrl,
-                    changelog = changelog,
-                    mandatory = mandatory,
-                    apkSha256 = apkSha256
-                )
-                _uiState.value = UpdateUiState.UpdateAvailable(info)
-            } else if (isManualCheck) {
-                _uiState.value = UpdateUiState.UpToDate
+                if (!apkUrl.startsWith("https://")) {
+                    if (isManualCheck) {
+                        _uiState.value = UpdateUiState.Error("رابط التحديث غير آمن.")
+                    }
+                    return@withContext
+                }
+
+                val currentCode = getCurrentVersionCode()
+                if (serverCode > currentCode) {
+                    val info = UpdateInfo(
+                        versionCode = serverCode,
+                        versionName = serverName.ifBlank { serverCode.toString() },
+                        apkUrl = apkUrl,
+                        changelog = changelog.ifBlank { "تحسينات عامة وإصلاحات في الأداء." },
+                        mandatory = mandatory,
+                        apkSha256 = apkSha256
+                    )
+                    _uiState.value = UpdateUiState.UpdateAvailable(info)
+                } else if (isManualCheck) {
+                    _uiState.value = UpdateUiState.UpToDate
+                }
             }
         } catch (_: Exception) {
             if (isManualCheck) {
@@ -142,87 +176,136 @@ class UpdateManager(private val context: Context) {
     }
 
     suspend fun downloadAndInstallApk(info: UpdateInfo) = withContext(Dispatchers.IO) {
+        if (_uiState.value is UpdateUiState.Downloading) return@withContext
+
         if (!info.apkUrl.startsWith("https://")) {
-            _uiState.value = UpdateUiState.Error("رابط ملف التحديث غير صالح.")
+            _uiState.value = UpdateUiState.Error("رابط ملف التحديث غير صالح.", retryInfo = info)
             return@withContext
         }
+
         _uiState.value = UpdateUiState.Downloading(
             progressPercent = 0,
             bytesDownloaded = 0,
             totalBytes = 0,
             info = info
         )
+
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        // Clean up stale APK/part files before downloading a fresh copy.
+        updatesDir.listFiles()?.forEach { oldFile ->
+            if (oldFile.isFile) runCatching { oldFile.delete() }
+        }
+        val partFile = File(updatesDir, "mido_ai_v${info.versionCode}.apk.part")
+        val finalApkFile = File(updatesDir, "mido_ai_v${info.versionCode}.apk")
+
         try {
-            val request = Request.Builder().url(info.apkUrl).build()
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                _uiState.value = UpdateUiState.Error("فشل تحميل ملف التحديث (رمز الخطأ: ${response.code})")
-                return@withContext
-            }
+            val request = Request.Builder()
+                .url(info.apkUrl)
+                .header("Cache-Control", "no-cache")
+                .build()
 
-            val body = response.body ?: run {
-                _uiState.value = UpdateUiState.Error("ملف التحديث غير متوفر للتحميل.")
-                return@withContext
-            }
-
-            val totalBytes = body.contentLength()
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val apkFile = File(updatesDir, "mido_ai_v${info.versionCode}.apk")
-            val digest = MessageDigest.getInstance("SHA-256")
-
-            body.byteStream().use { input ->
-                FileOutputStream(apkFile).use { output ->
-                    val buffer = ByteArray(8 * 1024)
-                    var bytesRead: Int
-                    var totalDownloaded = 0L
-
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        output.write(buffer, 0, bytesRead)
-                        digest.update(buffer, 0, bytesRead)
-                        totalDownloaded += bytesRead
-
-                        val progress = if (totalBytes > 0) {
-                            ((totalDownloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
-                        } else {
-                            50
-                        }
-
-                        _uiState.value = UpdateUiState.Downloading(
-                            progressPercent = progress,
-                            bytesDownloaded = totalDownloaded,
-                            totalBytes = totalBytes,
-                            info = info
-                        )
-                    }
-                    output.flush()
-                }
-            }
-
-            if (!apkFile.exists() || apkFile.length() <= 0) {
-                apkFile.delete()
-                _uiState.value = UpdateUiState.Error("الملف المحمل غير صالح.")
-                return@withContext
-            }
-
-            if (info.apkSha256.isNotBlank()) {
-                val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actualHash.equals(info.apkSha256, ignoreCase = true)) {
-                    apkFile.delete()
-                    _uiState.value = UpdateUiState.Error("فشل التحقق من بصمة ملف التحديث (SHA-256).")
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    _uiState.value = UpdateUiState.Error(
+                        "فشل تحميل ملف التحديث (رمز الخطأ: ${response.code})",
+                        retryInfo = info
+                    )
                     return@withContext
                 }
-            }
 
-            if (!hasMatchingSigningCertificate(apkFile)) {
-                apkFile.delete()
-                _uiState.value = UpdateUiState.Error("توقيع ملف التحديث لا يطابق التطبيق المثبت.")
-                return@withContext
-            }
+                val body = response.body ?: run {
+                    _uiState.value = UpdateUiState.Error(
+                        "ملف التحديث غير متوفر للتحميل.",
+                        retryInfo = info
+                    )
+                    return@withContext
+                }
 
-            _uiState.value = UpdateUiState.DownloadReady(apkFile, info)
-            installApk(apkFile)
+                val totalBytes = body.contentLength()
+                val digest = MessageDigest.getInstance("SHA-256")
+
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var bytesRead: Int
+                        var totalDownloaded = 0L
+                        var lastReportedPercent = -2
+
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            output.write(buffer, 0, bytesRead)
+                            digest.update(buffer, 0, bytesRead)
+                            totalDownloaded += bytesRead
+
+                            val progress = if (totalBytes > 0) {
+                                ((totalDownloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
+                            } else {
+                                -1
+                            }
+
+                            if (progress != lastReportedPercent || totalBytes <= 0) {
+                                lastReportedPercent = progress
+                                _uiState.value = UpdateUiState.Downloading(
+                                    progressPercent = progress,
+                                    bytesDownloaded = totalDownloaded,
+                                    totalBytes = totalBytes,
+                                    info = info
+                                )
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (!partFile.exists() || partFile.length() <= 0L) {
+                    runCatching { partFile.delete() }
+                    _uiState.value = UpdateUiState.Error(
+                        "الملف المحمل غير صالح.",
+                        retryInfo = info
+                    )
+                    return@withContext
+                }
+
+                if (info.apkSha256.isNotBlank()) {
+                    val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualHash.equals(info.apkSha256, ignoreCase = true)) {
+                        runCatching { partFile.delete() }
+                        _uiState.value = UpdateUiState.Error(
+                            "فشل التحقق من بصمة ملف التحديث (SHA-256).",
+                            retryInfo = info
+                        )
+                        return@withContext
+                    }
+                }
+
+                if (!hasMatchingSigningCertificate(partFile)) {
+                    runCatching { partFile.delete() }
+                    _uiState.value = UpdateUiState.Error(
+                        "توقيع ملف التحديث لا يطابق التطبيق المثبت. تأكد من استخدام نفس مفتاح التوقيع أو احذف النسخة القديمة وثبّت الجديدة يدوياً.",
+                        retryInfo = info
+                    )
+                    return@withContext
+                }
+
+                if (finalApkFile.exists()) runCatching { finalApkFile.delete() }
+                val readyFile = if (partFile.renameTo(finalApkFile)) finalApkFile else partFile
+                val needsPermission = !canRequestPackageInstalls()
+
+                _uiState.value = UpdateUiState.DownloadReady(
+                    apkFile = readyFile,
+                    info = info,
+                    needsInstallPermission = needsPermission
+                )
+
+                withContext(Dispatchers.Main) {
+                    installApk(readyFile)
+                }
+            }
         } catch (e: Exception) {
-            _uiState.value = UpdateUiState.Error("حدث خطأ أثناء تحميل التحديث: ${e.localizedMessage ?: "خطأ غير متوقع"}")
+            runCatching { partFile.delete() }
+            _uiState.value = UpdateUiState.Error(
+                "حدث خطأ أثناء تحميل التحديث: ${e.localizedMessage ?: "خطأ غير متوقع"}",
+                retryInfo = info
+            )
         }
     }
 
@@ -273,6 +356,35 @@ class UpdateManager(private val context: Context) {
     }
 
     fun installApk(apkFile: File) {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            _uiState.value = UpdateUiState.Error("ملف التحديث غير موجود. يرجى إعادة التحميل.")
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canRequestPackageInstalls()) {
+            val current = _uiState.value
+            if (current is UpdateUiState.DownloadReady) {
+                _uiState.value = current.copy(needsInstallPermission = true)
+            }
+            runCatching {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(permIntent)
+            }.onFailure {
+                _uiState.value = UpdateUiState.Error("يرجى السماح للتطبيق بتثبيت التطبيقات من مصادر غير معروفة من الإعدادات.")
+            }
+            return
+        }
+
+        val current = _uiState.value
+        if (current is UpdateUiState.DownloadReady && current.needsInstallPermission) {
+            _uiState.value = current.copy(needsInstallPermission = false)
+        }
+
         runCatching {
             val contentUri = FileProvider.getUriForFile(
                 context,
@@ -285,7 +397,7 @@ class UpdateManager(private val context: Context) {
             }
             context.startActivity(intent)
         }.onFailure {
-            _uiState.value = UpdateUiState.Error("تعذر فتح مثبت الحزم: ${it.localizedMessage}")
+            _uiState.value = UpdateUiState.Error("تعذر فتح مثبت الحزم: ${it.localizedMessage ?: "خطأ غير متوقع"}")
         }
     }
 
