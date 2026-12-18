@@ -125,24 +125,24 @@ fun CharacterStage(
     // Animated Stage Accent Color per engine (crossfades smoothly on switch)
     val stageColor = engine.stageColor
 
-    var isBlinking by remember { mutableStateOf(false) }
-    var gazeRight by remember { mutableStateOf(false) }
+    val isBlinking = remember { mutableStateOf(false) }
+    val gazeRight = remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(Random.nextLong(3600L, 7201L))
-            gazeRight = !gazeRight
-            isBlinking = true
+            gazeRight.value = !gazeRight.value
+            isBlinking.value = true
             delay(Random.nextLong(70L, 121L))
-            isBlinking = false
+            isBlinking.value = false
         }
     }
 
-    var mouthOpen by remember { mutableStateOf(false) }
+    val mouthOpen = remember { mutableStateOf(false) }
     LaunchedEffect(talkTokenSequence) {
         if (isStreamingTalking && talkTokenSequence > 0) {
-            mouthOpen = true
+            mouthOpen.value = true
             delay(75L)
-            mouthOpen = false
+            mouthOpen.value = false
         }
     }
 
@@ -269,15 +269,15 @@ fun CharacterStage(
                             !tapReactionText.isNullOrBlank() ||
                             !shareGreetingText.isNullOrBlank())
                     val eyesDrawable = when {
-                        active && isBlinking -> R.drawable.char_eyes_blink
-                        active && gazeRight -> R.drawable.char_eyes_gaze_right
+                        active && isBlinking.value -> R.drawable.char_eyes_blink
+                        active && gazeRight.value -> R.drawable.char_eyes_gaze_right
                         else -> R.drawable.char_eyes_front
                     }
                     val mouthDrawable = when {
                         !active -> R.drawable.char_mouth_neutral
                         isHappy -> R.drawable.char_mouth_happy
                         baseExpression == CharacterExpression.ERROR -> R.drawable.char_mouth_error
-                        isStreamingTalking && mouthOpen -> R.drawable.char_mouth_talk_open
+                        isStreamingTalking && mouthOpen.value -> R.drawable.char_mouth_talk_open
                         isStreamingTalking -> R.drawable.char_mouth_talk_closed
                         baseExpression == CharacterExpression.THINKING ||
                             baseExpression == CharacterExpression.WAITING ||
@@ -331,12 +331,6 @@ fun CharacterStage(
                             ) {
                                 Image(
                                     painter = painterResource(waveArmDrawable(characterEngine)),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Image(
-                                    painter = painterResource(R.drawable.char_hands_wave_hand_a),
                                     contentDescription = null,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
