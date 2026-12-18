@@ -2,7 +2,7 @@
   "versionCode": 4,
   "versionName": "2.2",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk",
-  "apkSha256": "",
-  "changelog": "مطابقة شخصية شاشة الترحيب للأيقونة بدقة كاملة، اعتماد الخلفية الزرقاء الهافتة (#89D3F8)، وتحسينات شريط التنقل ومربع الكتابة.",
+  "apkSha256": "1244e89bf7b55f391df2393cd4cbb5592176e05c43795d832e6b4443b6887d2e",
+  "changelog": "refactor(ui): update app version and refine UI components",
   "mandatory": false
 }
