@@ -1,8 +1,8 @@
 {
-  "versionCode": 11,
-  "versionName": "11.0",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v11.apk",
-  "apkSha256": "85bcd6383600ab59b331aa1e44fd89f3f2572c713003c826738f31c552d8e3db",
-  "changelog": "feat(ai): replace Mistral engine with Cohere",
+  "versionCode": 12,
+  "versionName": "12.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v12.apk",
+  "apkSha256": "fe94687374e966fa2554c10fcd664779066292f56c733739048845bbf38449f8",
+  "changelog": "feat(update): handle signature mismatch error and bump version to 12.0",
   "mandatory": false
 }
