@@ -74,6 +74,7 @@ import com.example.data.model.AiEngine
 import com.example.data.model.CharacterExpression
 import com.example.ui.AccountSyncState
 import com.example.ui.ChatViewModel
+import com.example.ui.VaultPrompt
 import com.example.ui.components.CharacterStage
 import com.example.ui.components.rememberReduceMotion
 import com.example.ui.theme.BrandBlue
@@ -154,10 +155,41 @@ fun OnboardingScreen(
         if (cohereKey.isNotBlank()) viewModel.saveAndSyncApiKey(AiEngine.COHERE, cohereKey)
     }
 
-    fun finishOnboarding() {
-        persistCurrentAndAnyEnteredKeys()
+    // The passphrase is the last step of this same setup, not a dialog that
+    // ambushes someone halfway through entering keys.
+    var askPassphrase by remember { mutableStateOf(false) }
+
+    fun completeAndEnter() {
         viewModel.securePreferences.setOnboardingCompleted(true)
         onCompleteOnboarding()
+    }
+
+    fun finishOnboarding() {
+        persistCurrentAndAnyEnteredKeys()
+        if (hasAnyReadyKey && viewModel.needsVaultPassphrase()) {
+            askPassphrase = true
+        } else {
+            completeAndEnter()
+        }
+    }
+
+    if (askPassphrase) {
+        VaultPassphraseDialog(
+            prompt = VaultPrompt.Create,
+            onSubmit = { passphrase ->
+                askPassphrase = false
+                // Setup counts as done first, so the account check that
+                // uploads the encrypted keys runs behind the chat.
+                completeAndEnter()
+                viewModel.submitVaultPassphrase(passphrase)
+            },
+            onSkip = {
+                askPassphrase = false
+                viewModel.skipVaultPrompt()
+                completeAndEnter()
+            },
+            onForgot = {}
+        )
     }
 
     BackHandler(enabled = currentStep > 0) {
@@ -243,6 +275,15 @@ fun OnboardingScreen(
                             fontWeight = FontWeight.Bold,
                             color = palette.textPrimary
                         )
+                    )
+
+                    Text(
+                        text = "مفتاح واحد يكفي باش تبدا، والباقي تقدر تزيدهم وقت ما تحب من الإعدادات. " +
+                            "إذا تخطيت الكل، التطبيق يفتح بصح المحركات ما تجاوبش حتى تدخل مفتاح. " +
+                            "مفاتيحك تتشفر بكلمة سرّ تختارها أنت قبل ما تطلع لحسابك، فترجعلك " +
+                            "بعد أي إعادة تثبيت وما يقدر حتى واحد يقراها غيرك.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
                     )
 
                     Text(
@@ -373,7 +414,7 @@ fun OnboardingScreen(
                                     isTesting = false
                                     if (res.isSuccess) {
                                         viewModel.saveAndSyncApiKey(activeEngine, trimmed)
-                                        testStatus = true to "تم الاتصال وحفظ المفتاح في حسابك بنجاح! ✨"
+                                        testStatus = true to "تم الاتصال وحُفظ المفتاح في تلفونك! ✨ يطلع لحسابك مشفر كي تكمل الإعداد."
                                     } else {
                                         testStatus = false to "فشل التحقق: ${res.exceptionOrNull()?.localizedMessage ?: "تحقق من صحة المفتاح"}"
                                     }
