@@ -72,12 +72,9 @@ class UpdateManager(private val context: Context) {
         }.getOrDefault("1.0.0")
     }
 
-    suspend fun checkForUpdates(isManualCheck: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun checkForUpdates() = withContext(Dispatchers.IO) {
         if (_uiState.value is UpdateUiState.Downloading) return@withContext
-
-        if (isManualCheck) {
-            _uiState.value = UpdateUiState.Checking
-        }
+        _uiState.value = UpdateUiState.Checking
 
         try {
             val request = Request.Builder()
@@ -85,48 +82,45 @@ class UpdateManager(private val context: Context) {
                 .header("Cache-Control", "no-cache")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                if (isManualCheck) {
-                    _uiState.value = UpdateUiState.Error("تعذر التحقق من التحديثات (${response.code}). يرجى المحاولة لاحقاً.")
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    _uiState.value = UpdateUiState.Error(
+                        "تعذر التحقق من التحديثات (${response.code}). يرجى المحاولة لاحقاً."
+                    )
+                    return@withContext
                 }
-                return@withContext
-            }
 
-            val bodyString = response.body?.string()
-            if (bodyString.isNullOrBlank()) {
-                if (isManualCheck) {
+                val bodyString = response.body?.string()
+                if (bodyString.isNullOrBlank()) {
                     _uiState.value = UpdateUiState.Error("استجابة خادم التحديثات فارغة.")
+                    return@withContext
                 }
-                return@withContext
-            }
 
-            val json = JSONObject(bodyString)
-            val serverCode = json.getInt("versionCode")
-            val serverName = json.optString("versionName", "")
-            val apkUrl = json.getString("apkUrl")
-            val changelog = json.optString("changelog", "تحسينات عامة وإصلاحات في الأداء.")
-            val mandatory = json.optBoolean("mandatory", false)
+                val json = JSONObject(bodyString)
+                val serverCode = json.getInt("versionCode")
+                val serverName = json.optString("versionName", "")
+                val apkUrl = json.getString("apkUrl")
+                val changelog = json.optString("changelog", "تحسينات عامة وإصلاحات في الأداء.")
+                val mandatory = json.optBoolean("mandatory", false)
 
-            val currentCode = getCurrentVersionCode()
-            if (serverCode > currentCode) {
-                val info = UpdateInfo(
-                    versionCode = serverCode,
-                    versionName = serverName,
-                    apkUrl = apkUrl,
-                    changelog = changelog,
-                    mandatory = mandatory
-                )
-                _uiState.value = UpdateUiState.UpdateAvailable(info)
-            } else {
-                if (isManualCheck) {
+                val currentCode = getCurrentVersionCode()
+                if (serverCode > currentCode) {
+                    val info = UpdateInfo(
+                        versionCode = serverCode,
+                        versionName = serverName,
+                        apkUrl = apkUrl,
+                        changelog = changelog,
+                        mandatory = mandatory
+                    )
+                    _uiState.value = UpdateUiState.UpdateAvailable(info)
+                } else {
                     _uiState.value = UpdateUiState.UpToDate
                 }
             }
         } catch (e: Exception) {
-            if (isManualCheck) {
-                _uiState.value = UpdateUiState.Error("تعذر الاتصال بخادم التحديثات. تحقق من اتصال الإنترنت.")
-            }
+            _uiState.value = UpdateUiState.Error(
+                "تعذر الاتصال بخادم التحديثات. تحقق من اتصال الإنترنت."
+            )
         }
     }
 

@@ -94,7 +94,10 @@ fun ChatScreen(
     onNavigateToSettings: () -> Unit
 ) {
     val palette = LocalMidoPalette.current
-    val reduceMotion = rememberReduceMotion()
+    val systemReduceMotion = rememberReduceMotion()
+    val characterAnimationEnabled by viewModel.characterAnimationEnabled.collectAsStateWithLifecycle()
+    val reduceMotionSetting by viewModel.reduceMotionSetting.collectAsStateWithLifecycle()
+    val reduceMotion = systemReduceMotion || reduceMotionSetting || !characterAnimationEnabled
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 

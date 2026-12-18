@@ -19,12 +19,14 @@ import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.UpdateScreen
 import com.example.ui.theme.MidoTheme
 
 private const val ROUTE_ONBOARDING = "onboarding"
 private const val ROUTE_CHAT = "chat"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_MEMORY = "memory"
+private const val ROUTE_UPDATES = "updates"
 
 class MainActivity : ComponentActivity() {
     private var viewModelRef: ChatViewModel? = null
@@ -77,6 +79,17 @@ class MainActivity : ComponentActivity() {
                     }
                     composable(ROUTE_SETTINGS) {
                         SettingsScreen(
+                            viewModel = chatViewModel,
+                            onBack = { navController.popBackStack() },
+                            onNavigateToUpdates = {
+                                navController.navigate(ROUTE_UPDATES) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        )
+                    }
+                    composable(ROUTE_UPDATES) {
+                        UpdateScreen(
                             viewModel = chatViewModel,
                             onBack = { navController.popBackStack() }
                         )

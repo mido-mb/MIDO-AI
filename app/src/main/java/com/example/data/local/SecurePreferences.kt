@@ -190,8 +190,9 @@ class SecurePreferences(
     }
 
     fun setTemperature(temp: Float) {
-        _temperature.value = temp
-        settingsPrefs.edit().putFloat(KEY_TEMPERATURE, temp).apply()
+        val safeTemperature = if (temp.isFinite()) temp.coerceIn(0f, 2f) else 0.7f
+        _temperature.value = safeTemperature
+        settingsPrefs.edit().putFloat(KEY_TEMPERATURE, safeTemperature).apply()
     }
 
     fun setLanguageDialect(dialect: LanguageDialect) {

@@ -3,7 +3,6 @@ package com.example.ui.components
 import android.content.Context
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -62,10 +61,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -362,12 +366,10 @@ fun CharacterStage(
                             },
                             label = "group_character_asset"
                         ) { (stageEngine, expression) ->
-                            Image(
-                                painter = painterResource(id = engineExpressionDrawable(stageEngine, expression)),
-                                contentDescription = "${stageEngine.displayName} character",
-                                contentScale = ContentScale.Fit,
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .weight(1f)
+                                    .fillMaxHeight()
                                     .graphicsLayer {
                                         val active = stageEngine == activeSpeakingEngine
                                         val focusScale = if (active && isStreamingTalking) 1.08f else 1f
@@ -378,7 +380,15 @@ fun CharacterStage(
                                         rotationZ = launchWaveRotation.value
                                         transformOrigin = TransformOrigin(0.5f, 1f)
                                     }
-                            )
+                            ) {
+                                Image(
+                                    painter = painterResource(id = engineExpressionDrawable(stageEngine, expression)),
+                                    contentDescription = "${stageEngine.displayName} character",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                CalmCharacterFaceOverlay(expression, Modifier.fillMaxSize())
+                            }
                         }
                     }
                 }
@@ -404,10 +414,7 @@ fun CharacterStage(
                 },
                 label = "character_asset_crossfade"
             ) { (eng, expr) ->
-                Image(
-                    painter = painterResource(id = engineExpressionDrawable(eng, expr)),
-                    contentDescription = characterDescription,
-                    contentScale = ContentScale.Fit,
+               Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -416,7 +423,15 @@ fun CharacterStage(
                             rotationZ = launchWaveRotation.value
                             transformOrigin = TransformOrigin(0.5f, 1f)
                         }
-                )
+                ) {
+                    Image(
+                        painter = painterResource(id = engineExpressionDrawable(eng, expr)),
+                        contentDescription = characterDescription,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    CalmCharacterFaceOverlay(expr, Modifier.fillMaxSize())
+                }
             }
             }
 
@@ -595,7 +610,82 @@ fun CharacterStage(
     }
 }
 
-@DrawableRes
+@Composable
+private fun CalmCharacterFaceOverlay(
+    expression: CharacterExpression,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val scale = minOf(size.width / 768f, size.height / 768f)
+        val offsetX = (size.width - 768f * scale) / 2f
+        val offsetY = (size.height - 768f * scale) / 2f
+        withTransform({
+            translate(offsetX, offsetY)
+            scale(scale, scale, pivot = Offset.Zero)
+        }) {
+            val skin = Color(0xFFFFD1C4)
+            val outline = Color(0xFF60403B)
+            drawOval(skin, topLeft = Offset(225f, 274f), size = Size(164f, 154f))
+            drawOval(skin, topLeft = Offset(395f, 309f), size = Size(162f, 151f))
+
+            drawCalmEye(Offset(307f, 352f), expression == CharacterExpression.BLINK, outline)
+            drawCalmEye(Offset(479f, 381f), expression == CharacterExpression.BLINK, outline)
+
+            if (expression == CharacterExpression.HAPPY) {
+                drawOval(skin, topLeft = Offset(353f, 456f), size = Size(57f, 49f))
+                val smile = Path().apply {
+                    moveTo(357f, 469f)
+                    cubicTo(369f, 488f, 391f, 488f, 403f, 469f)
+                }
+                drawPath(
+                    smile,
+                    color = outline,
+                    style = Stroke(width = 5f, cap = StrokeCap.Round)
+                )
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCalmEye(
+    center: Offset,
+    closed: Boolean,
+    outline: Color
+) {
+    if (closed) {
+        val lid = Path().apply {
+            moveTo(center.x - 34f, center.y)
+            quadraticTo(center.x, center.y + 13f, center.x + 34f, center.y)
+        }
+        drawPath(lid, color = outline, style = Stroke(width = 4f, cap = StrokeCap.Round))
+        return
+    }
+
+    val eye = Path().apply {
+        moveTo(center.x - 34f, center.y)
+        cubicTo(center.x - 18f, center.y - 20f, center.x + 18f, center.y - 20f, center.x + 34f, center.y)
+        cubicTo(center.x + 18f, center.y + 16f, center.x - 18f, center.y + 16f, center.x - 34f, center.y)
+        close()
+    }
+    drawPath(eye, color = Color(0xFFFFFBF7))
+    drawPath(eye, color = outline, style = Stroke(width = 3.5f))
+    drawOval(
+        color = Color(0xFF70463E),
+        topLeft = Offset(center.x - 9f, center.y - 12f),
+        size = Size(18f, 24f)
+    )
+    drawOval(
+        color = Color(0xFF30221F),
+        topLeft = Offset(center.x - 5f, center.y - 8f),
+        size = Size(10f, 17f)
+    )
+    drawCircle(
+        color = Color.White,
+        radius = 2.5f,
+        center = Offset(center.x - 2f, center.y - 6f)
+    )
+}
+
 private fun engineExpressionDrawable(engine: AiEngine, expression: CharacterExpression): Int {
     val targetEngine = if (engine == AiEngine.GROUP) AiEngine.GEMINI else engine
     return when (targetEngine) {

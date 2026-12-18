@@ -184,18 +184,17 @@ class GeminiStreamingClient(
         }
     }.flowOn(Dispatchers.IO)
 
-    suspend fun testConnection(apiKey: String, modelId: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun testConnection(
+        apiKey: String,
+        modelId: String,
+        temperature: Float = 0.7f
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanKey = apiKey.trim()
             if (cleanKey.isEmpty()) throw IllegalArgumentException("المفتاح فارغ")
 
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
-            val payload = JSONObject().apply {
-                val contents = JSONArray().put(
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "ping")))
-                )
-                put("contents", contents)
-            }
+            val payload = buildConnectionTestRequestJson(temperature)
             val request = Request.Builder()
                 .url(url)
                 .addHeader("x-goog-api-key", cleanKey)
@@ -216,6 +215,19 @@ class GeminiStreamingClient(
         }
     }
 
+    internal fun buildConnectionTestRequestJson(temperature: Float): JSONObject {
+        return JSONObject().apply {
+            val contents = JSONArray().put(
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "ping")))
+            )
+            put("contents", contents)
+            put(
+                "generationConfig",
+                JSONObject().put("temperature", temperatureForRequest(AiEngine.GEMINI, temperature))
+            )
+        }
+    }
+
     internal fun buildRequestJson(
         systemPrompt: String,
         history: List<MessageEntity>,
@@ -227,7 +239,7 @@ class GeminiStreamingClient(
         root.put("system_instruction", JSONObject().put("parts", systemParts))
         root.put(
             "generationConfig",
-            JSONObject().put("temperature", temperature.coerceIn(0f, 2f).toDouble())
+            JSONObject().put("temperature", temperatureForRequest(AiEngine.GEMINI, temperature))
         )
 
         val contents = JSONArray()

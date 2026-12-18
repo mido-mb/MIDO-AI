@@ -184,7 +184,8 @@ class OpenAiCompatibleStreamingClient(
     suspend fun testConnection(
         engine: AiEngine,
         apiKey: String,
-        modelId: String
+        modelId: String,
+        temperature: Float = 0.7f
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanKey = apiKey.trim()
@@ -196,14 +197,7 @@ class OpenAiCompatibleStreamingClient(
                 else -> ""
             }
 
-            val payload = JSONObject().apply {
-                put("model", modelId)
-                put("max_tokens", 5)
-                val msgs = JSONArray().put(
-                    JSONObject().put("role", "user").put("content", "ping")
-                )
-                put("messages", msgs)
-            }
+            val payload = buildConnectionTestRequestJson(modelId, temperature, engine)
 
             val reqBuilder = Request.Builder()
                 .url(baseUrl)
@@ -232,6 +226,20 @@ class OpenAiCompatibleStreamingClient(
         }
     }
 
+    internal fun buildConnectionTestRequestJson(
+        modelId: String,
+        temperature: Float,
+        engine: AiEngine
+    ): JSONObject = JSONObject().apply {
+        put("model", modelId)
+        put("max_tokens", 5)
+        put("temperature", temperatureForRequest(engine, temperature))
+        val msgs = JSONArray().put(
+            JSONObject().put("role", "user").put("content", "ping")
+        )
+        put("messages", msgs)
+    }
+
     internal fun buildRequestJson(
         modelId: String,
         systemPrompt: String,
@@ -242,7 +250,7 @@ class OpenAiCompatibleStreamingClient(
         val root = JSONObject()
         root.put("model", modelId)
         root.put("stream", true)
-        root.put("temperature", temperature.coerceIn(0f, 2f).toDouble())
+        root.put("temperature", temperatureForRequest(engine, temperature))
 
         val messages = JSONArray()
         messages.put(

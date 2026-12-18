@@ -179,7 +179,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            updateManager.checkForUpdates(isManualCheck = false)
+            updateManager.checkForUpdates()
         }
         viewModelScope.launch {
             val latest = repository.getLatestConversation()
@@ -622,7 +622,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForUpdates() {
-        viewModelScope.launch { updateManager.checkForUpdates(isManualCheck = true) }
+        viewModelScope.launch { updateManager.checkForUpdates() }
     }
 
     fun downloadUpdate(info: UpdateInfo) {
@@ -1005,9 +1005,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val key = securePreferences.getApiKey(engine) ?: return Result.failure(Exception("لا يوجد مفتاح محفوظ"))
         val model = securePreferences.getModelForEngine(engine)
         return if (engine == AiEngine.GEMINI) {
-            geminiClient.testConnection(key, model)
+            geminiClient.testConnection(key, model, temperature.value)
         } else {
-            openAiClient.testConnection(engine, key, model)
+            openAiClient.testConnection(engine, key, model, temperature.value)
         }
     }
 

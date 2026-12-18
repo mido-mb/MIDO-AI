@@ -50,6 +50,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -79,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AiEngine
+import com.example.data.model.LanguageDialect
 import com.example.ui.ChatViewModel
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -92,15 +95,19 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     viewModel: ChatViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onNavigateToUpdates: () -> Unit
 ) {
     val palette = LocalMidoPalette.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
 
     val stageSizeRatio by viewModel.stageSizeRatio.collectAsStateWithLifecycle()
     val dailyTokens by viewModel.dailyTokens.collectAsStateWithLifecycle()
+    val selectedEngine by viewModel.selectedEngine.collectAsStateWithLifecycle()
+    val temperature by viewModel.temperature.collectAsStateWithLifecycle()
+    val languageDialect by viewModel.languageDialect.collectAsStateWithLifecycle()
+    val characterAnimationEnabled by viewModel.characterAnimationEnabled.collectAsStateWithLifecycle()
+    val reduceMotionSetting by viewModel.reduceMotionSetting.collectAsStateWithLifecycle()
 
     var showClearDialog by remember { mutableStateOf(false) }
 
@@ -210,8 +217,88 @@ fun SettingsScreen(
                     }
                 }
 
-                // 2. Engine API Keys: Gemini, Groq, OpenRouter
-                AiEngine.entries.forEach { engine ->
+                SettingsSectionCard(
+                    title = "المحرك ودرجة الإبداع",
+                    icon = Icons.Outlined.NetworkCheck
+                ) {
+                    Text(
+                        text = "اختر المحرك المستخدم افتراضياً. تؤثر درجة الإبداع في طلبات Gemini وGroq وOpenRouter.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AiEngine.individualEngines.forEach { engine ->
+                            SettingsChoice(
+                                label = engine.arabicBadge,
+                                selected = selectedEngine == engine,
+                                onClick = { viewModel.onEngineSelected(engine) },
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_engine_${engine.id}"
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "درجة الإبداع: ${"%.1f".format(Locale.US, temperature)}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary
+                    )
+                    Slider(
+                        value = temperature.coerceIn(0f, 2f),
+                        onValueChange = viewModel.securePreferences::setTemperature,
+                        valueRange = 0f..2f,
+                        steps = 19,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("temperature_slider")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("أكثر دقة", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                        Text("أكثر تنوعاً", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                }
+
+                SettingsSectionCard(
+                    title = "اللغة والحركة",
+                    icon = Icons.Outlined.AspectRatio
+                ) {
+                    Text(
+                        text = "أسلوب الرد",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LanguageDialect.entries.forEach { dialect ->
+                            SettingsChoice(
+                                label = dialect.labelAr,
+                                selected = languageDialect == dialect,
+                                onClick = { viewModel.securePreferences.setLanguageDialect(dialect) },
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "settings_dialect_${dialect.name.lowercase()}"
+                            )
+                        }
+                    }
+                    SettingsSwitchRow(
+                        title = "تحريك الشخصية",
+                        description = "تشغيل حركات التنفس والتفاعل.",
+                        checked = characterAnimationEnabled,
+                        onCheckedChange = viewModel.securePreferences::setCharacterAnimationEnabled,
+                        testTag = "character_animation_switch"
+                    )
+                    SettingsSwitchRow(
+                        title = "تقليل الحركة",
+                        description = "إيقاف الحركات لتجربة بصرية أكثر هدوءاً.",
+                        checked = reduceMotionSetting,
+                        onCheckedChange = viewModel.securePreferences::setReduceMotionSetting,
+                        testTag = "reduce_motion_switch"
+                    )
+                }
+
+                // API keys and model IDs for each supported provider.
+                AiEngine.individualEngines.forEach { engine ->
                     EngineKeyConfigCard(
                         engine = engine,
                         viewModel = viewModel,
@@ -223,7 +310,30 @@ fun SettingsScreen(
                     )
                 }
 
-                // 3. Estimated Daily Tokens
+                SettingsSectionCard(
+                    title = "تحديث التطبيق",
+                    icon = Icons.Outlined.NetworkCheck
+                ) {
+                    Text(
+                        text = "تحقق يدوياً من version.json لمعرفة ما إذا كان إصدار أحدث متاحاً.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.checkForUpdates()
+                            onNavigateToUpdates()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .testTag("settings_check_updates")
+                    ) {
+                        Text("التحقق من وجود تحديثات")
+                    }
+                }
+
+                // Estimated Daily Tokens
                 SettingsSectionCard(
                     title = "الاستهلاك التقديري اليومي",
                     icon = Icons.Outlined.Token
@@ -351,6 +461,76 @@ fun SettingsScreen(
                     Text("إلغاء")
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun SettingsChoice(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String
+) {
+    val palette = LocalMidoPalette.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) BrandBlue else palette.surface2,
+        contentColor = if (selected) NavyText else palette.textPrimary,
+        border = BorderStroke(1.dp, if (selected) BrandBlue else palette.outlineSecondary),
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    val palette = LocalMidoPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = palette.textPrimary
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
         )
     }
 }

@@ -8,6 +8,7 @@ import com.example.data.local.SecurePreferences
 import com.example.data.model.AiEngine
 import com.example.data.remote.GeminiStreamingClient
 import com.example.data.remote.OpenAiCompatibleStreamingClient
+import com.example.data.model.LanguageDialect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -170,5 +171,92 @@ class ExampleRobolectricTest {
         assertTrue(messages.getJSONObject(3).getString("content").contains("[Gemini]: Gemini response"))
         assertFalse(messages.toString().contains("\"null\""))
         assertEquals(0.4, request.getDouble("temperature"), 0.001)
+    }
+
+    @Test
+    fun `temperature setting persists and is clamped to provider range`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("mido_settings_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        val prefs = SecurePreferences(context, object : KeyCipher {
+            override fun encrypt(plainText: String): String = plainText
+            override fun decrypt(cipherText: String): String = cipherText
+            override fun deleteKey() {}
+        })
+
+        prefs.setTemperature(1.6f)
+        assertEquals(1.6f, prefs.temperature.value, 0.001f)
+        assertEquals(
+            1.6f,
+            SecurePreferences(context, object : KeyCipher {
+                override fun encrypt(plainText: String): String = plainText
+                override fun decrypt(cipherText: String): String = cipherText
+                override fun deleteKey() {}
+            }).temperature.value,
+            0.001f
+        )
+        prefs.setTemperature(5f)
+        assertEquals(2f, prefs.temperature.value, 0.001f)
+        prefs.setTemperature(Float.NaN)
+        assertEquals(0.7f, prefs.temperature.value, 0.001f)
+
+        prefs.setLanguageDialect(LanguageDialect.WHITE_DIALECT)
+        prefs.setCharacterAnimationEnabled(false)
+        prefs.setReduceMotionSetting(true)
+        assertEquals(LanguageDialect.WHITE_DIALECT, prefs.languageDialect.value)
+        assertFalse(prefs.characterAnimationEnabled.value)
+        assertTrue(prefs.reduceMotionSetting.value)
+    }
+
+    @Test
+    fun `all provider requests include clamped temperature`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val history = emptyList<MessageEntity>()
+        val openAi = OpenAiCompatibleStreamingClient(context)
+        for (engine in listOf(AiEngine.GROQ, AiEngine.OPENROUTER)) {
+            val chatRequest = openAi.buildRequestJson(
+                modelId = engine.defaultModel,
+                systemPrompt = "system",
+                history = history,
+                temperature = 1.4f,
+                engine = engine
+            )
+            val testRequest = openAi.buildConnectionTestRequestJson(
+                engine.defaultModel,
+                1.4f,
+                engine
+            )
+            assertEquals(1.4, chatRequest.getDouble("temperature"), 0.001)
+            assertEquals(1.4, testRequest.getDouble("temperature"), 0.001)
+            assertEquals(0.0, openAi.buildRequestJson(
+                engine.defaultModel,
+                "system",
+                history,
+                -1f,
+                engine
+            ).getDouble("temperature"), 0.001)
+        }
+
+        val gemini = GeminiStreamingClient(context)
+        assertEquals(
+            1.4,
+            gemini.buildRequestJson("system", history, 1.4f)
+                .getJSONObject("generationConfig").getDouble("temperature"),
+            0.001
+        )
+        assertEquals(
+            1.4,
+            gemini.buildConnectionTestRequestJson(1.4f)
+                .getJSONObject("generationConfig").getDouble("temperature"),
+            0.001
+        )
+        assertEquals(
+            2.0,
+            gemini.buildRequestJson("system", history, 5f)
+                .getJSONObject("generationConfig").getDouble("temperature"),
+            0.001
+        )
     }
 }
