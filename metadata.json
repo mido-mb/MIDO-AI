@@ -1,0 +1,6 @@
+{
+  "name": "MIDO AI",
+  "description": "تطبيق محادثة ذكي باللغة العربية مدعوم بمحركات Gemini و Groq و OpenRouter",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

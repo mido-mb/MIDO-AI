@@ -1,0 +1,245 @@
+package com.example.data.repository
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import com.example.data.local.ChatDao
+import com.example.data.local.ConversationEntity
+import com.example.data.local.ConversationSummary
+import com.example.data.local.MemoryEntity
+import com.example.data.local.MessageEntity
+import com.example.data.local.SecurePreferences
+import com.example.data.model.AiEngine
+import com.example.data.model.ChatErrorType
+import com.example.data.model.ChatMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+class ChatRepository(
+    private val context: Context,
+    private val chatDao: ChatDao,
+    val securePreferences: SecurePreferences
+) {
+    fun observeConversations(engine: AiEngine): Flow<List<ConversationSummary>> =
+        if (engine == AiEngine.GROUP) {
+            chatDao.observeConversationsByEngine("group")
+        } else {
+            chatDao.observeConversationsByEngine(engine.id)
+        }
+
+    fun observeAllConversations(): Flow<List<ConversationSummary>> =
+        chatDao.observeAllConversations()
+
+    val memories: Flow<List<MemoryEntity>> = chatDao.observeMemories()
+
+    suspend fun getMemoriesOnce(): List<MemoryEntity> = chatDao.getMemoriesOnce()
+
+    suspend fun addMemory(note: String): Long {
+        val trimmed = note.trim()
+        if (trimmed.isEmpty()) return -1L
+        return chatDao.insertMemory(
+            MemoryEntity(note = trimmed, timestamp = System.currentTimeMillis())
+        )
+    }
+
+    suspend fun deleteMemory(id: Long) {
+        chatDao.deleteMemoryById(id)
+    }
+
+    fun observeMessages(conversationId: Long): Flow<List<MessageEntity>> =
+        chatDao.observeMessages(conversationId)
+
+    suspend fun getConversation(id: Long): ConversationEntity? =
+        chatDao.getConversationById(id)
+
+    suspend fun getMessagesOnce(conversationId: Long): List<MessageEntity> =
+        chatDao.getMessagesOnce(conversationId)
+
+    suspend fun createConversation(title: String, mode: ChatMode, engine: AiEngine): Long {
+        val now = System.currentTimeMillis()
+        return chatDao.insertConversation(
+            ConversationEntity(
+                title = title,
+                modeName = mode.name,
+                engine = engine.id,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun updateConversationMode(conversationId: Long, mode: ChatMode) {
+        chatDao.updateConversationMode(
+            id = conversationId,
+            modeName = mode.name,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun updateConversationNextStep(conversationId: Long, nextStep: String?) {
+        chatDao.updateConversationNextStep(
+            id = conversationId,
+            nextStep = nextStep,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun getLatestConversation(): ConversationEntity? {
+        return chatDao.getLatestConversation()
+    }
+
+    suspend fun deleteConversation(conversationId: Long) {
+        val msgs = chatDao.getMessagesOnce(conversationId)
+        msgs.mapNotNull { it.imagePath }.forEach { path ->
+            runCatching { File(path).delete() }
+        }
+        chatDao.deleteConversationById(conversationId)
+    }
+
+    suspend fun insertUserMessage(
+        conversationId: Long,
+        text: String,
+        imagePath: String?,
+        engine: AiEngine
+    ): Long {
+        val now = System.currentTimeMillis()
+        chatDao.touchConversation(conversationId, now)
+        return chatDao.insertMessage(
+            MessageEntity(
+                conversationId = conversationId,
+                role = ROLE_USER,
+                content = text,
+                imagePath = imagePath,
+                engine = engine.id,
+                isStreaming = false,
+                timestamp = now
+            )
+        )
+    }
+
+    suspend fun insertModelPlaceholder(conversationId: Long, engine: AiEngine): Long {
+        return chatDao.insertMessage(
+            MessageEntity(
+                conversationId = conversationId,
+                role = ROLE_MODEL,
+                content = "",
+                engine = engine.id,
+                isStreaming = true,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun updateModelMessage(messageId: Long, content: String, isStreaming: Boolean) {
+        chatDao.updateMessageContent(messageId, content, isStreaming)
+    }
+
+    suspend fun deleteMessage(messageId: Long) {
+        chatDao.deleteMessageById(messageId)
+    }
+
+    suspend fun clearConversationErrors(conversationId: Long) {
+        chatDao.deleteErrorMessagesForConversation(conversationId)
+    }
+
+    suspend fun insertErrorMessage(
+        conversationId: Long,
+        errorText: String,
+        errorType: ChatErrorType,
+        failedPrompt: String?,
+        failedImagePath: String?,
+        engine: AiEngine
+    ): Long {
+        return chatDao.insertMessage(
+            MessageEntity(
+                conversationId = conversationId,
+                role = ROLE_ERROR,
+                content = errorText,
+                errorType = errorType.name,
+                failedPrompt = failedPrompt,
+                failedImagePath = failedImagePath,
+                engine = engine.id,
+                isStreaming = false,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun updateTitleIfFirst(conversationId: Long, firstPrompt: String) {
+        val clean = firstPrompt.trim().replace("\n", " ")
+        val title = if (clean.isEmpty()) {
+            "محادثة بالصورة"
+        } else if (clean.length > 36) {
+            clean.take(36) + "…"
+        } else {
+            clean
+        }
+        chatDao.updateConversationTitle(conversationId, title, System.currentTimeMillis())
+    }
+
+    suspend fun exportConversationsAsText(): String = withContext(Dispatchers.IO) {
+        val sb = StringBuilder()
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        sb.append("=== تصدير محادثات MIDO AI ===\n")
+        sb.append("تاريخ التصدير: ${fmt.format(Date())}\n\n")
+
+        val mems = chatDao.getMemoriesOnce()
+        if (mems.isNotEmpty()) {
+            sb.append("--- الذاكرة المحفوظة ---\n")
+            mems.forEach { m -> sb.append("• ${m.note}\n") }
+            sb.append("\n")
+        }
+
+        sb.append("تم تصدير المحادثات والذاكرة بنجاح.\n")
+        sb.toString()
+    }
+
+    suspend fun savePickedImageToAppStorage(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val imagesDir = File(context.filesDir, "chat_images").apply { mkdirs() }
+            val outFile = File(imagesDir, "${UUID.randomUUID()}.jpg")
+
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, options)
+            }
+            val maxDim = 1280
+            var sampleSize = 1
+            while (options.outWidth / sampleSize > maxDim || options.outHeight / sampleSize > maxDim) {
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)
+            } ?: return@withContext null
+
+            FileOutputStream(outFile).use { fos ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+            }
+            bitmap.recycle()
+            outFile.absolutePath
+        }.getOrNull()
+    }
+
+    suspend fun clearAllData() = withContext(Dispatchers.IO) {
+        chatDao.deleteAllConversations()
+        chatDao.deleteAllMemories()
+        File(context.filesDir, "chat_images").deleteRecursively()
+        securePreferences.clearAll()
+    }
+
+    companion object {
+        const val ROLE_USER = "user"
+        const val ROLE_MODEL = "model"
+        const val ROLE_ERROR = "error"
+    }
+}

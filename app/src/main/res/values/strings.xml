@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">MIDO AI</string>
+    <string name="cd_character_stage">شخصية MIDO AI التفاعلية</string>
+    <string name="cd_send_message">إرسال الرسالة</string>
+    <string name="cd_stop_streaming">إيقاف التوليد</string>
+    <string name="cd_attach_image">إرفاق صورة</string>
+    <string name="cd_remove_image">إزالة الصورة المرفقة</string>
+    <string name="cd_open_history">سجل المحادثات</string>
+    <string name="cd_new_chat">محادثة جديدة</string>
+    <string name="cd_open_settings">الإعدادات</string>
+    <string name="cd_back">رجوع</string>
+    <string name="cd_copy_code">نسخ الكود</string>
+    <string name="cd_toggle_key_visibility">إظهار أو إخفاء المفتاح</string>
+    <string name="cd_delete_conversation">حذف المحادثة</string>
+</resources>

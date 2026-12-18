@@ -1,0 +1,404 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.local.ConversationSummary
+import com.example.ui.ChatViewModel
+import com.example.ui.components.CharacterStage
+import com.example.ui.components.ChatComposer
+import com.example.ui.components.ChatMessageItem
+import com.example.ui.components.ConversationRow
+import com.example.ui.components.EmptyChatState
+import com.example.ui.components.EngineSwitcherStrip
+import com.example.ui.components.rememberReduceMotion
+import com.example.ui.theme.BrandBlue
+import com.example.ui.theme.LocalMidoPalette
+import com.example.ui.theme.NavyText
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ChatScreen(
+    viewModel: ChatViewModel,
+    onNavigateToSettings: () -> Unit
+) {
+    val palette = LocalMidoPalette.current
+    val reduceMotion = rememberReduceMotion()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    val selectedEngine by viewModel.selectedEngine.collectAsStateWithLifecycle()
+    val stageSizeRatio by viewModel.stageSizeRatio.collectAsStateWithLifecycle()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val currentConversationId by viewModel.currentConversationId.collectAsStateWithLifecycle()
+    val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val activeMode by viewModel.activeMode.collectAsStateWithLifecycle()
+    val composerText by viewModel.composerText.collectAsStateWithLifecycle()
+    val pendingImagePath by viewModel.pendingImagePath.collectAsStateWithLifecycle()
+    val isStreaming by viewModel.isStreaming.collectAsStateWithLifecycle()
+    val hasFirstToken by viewModel.hasReceivedFirstToken.collectAsStateWithLifecycle()
+    val isSlowWaiting by viewModel.isSlowWaiting.collectAsStateWithLifecycle()
+    val lastErrorType by viewModel.lastErrorType.collectAsStateWithLifecycle()
+    val isTapHappy by viewModel.isTapHappy.collectAsStateWithLifecycle()
+    val showLaunchGreeting by viewModel.showLaunchGreeting.collectAsStateWithLifecycle()
+    val isVoiceListening by viewModel.isVoiceListening.collectAsStateWithLifecycle()
+    val hasApiKey = viewModel.securePreferences.hasKeyForEngine(selectedEngine)
+
+    val baseExpression = viewModel.currentExpression(
+        isStreamingNow = isStreaming,
+        hasToken = hasFirstToken,
+        isSlow = isSlowWaiting,
+        errorType = lastErrorType,
+        tapHappy = isTapHappy,
+        isListeningVoice = isVoiceListening
+    )
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.attachImage(uri)
+        }
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size, messages.lastOrNull()?.content?.length) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = palette.surface0,
+                modifier = Modifier.widthIn(max = 320.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "المحادثات السابقة",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.textPrimary
+                        )
+                        IconButton(onClick = { scope.launch { drawerState.close() } }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.cd_back),
+                                tint = palette.textSecondary
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Button(
+                        onClick = {
+                            viewModel.startNewChat()
+                            scope.launch { drawerState.close() }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandBlue,
+                            contentColor = NavyText
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .testTag("drawer_new_chat_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddComment,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "محادثة جديدة",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = palette.outlineSecondary)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (conversations.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Chat,
+                                    contentDescription = null,
+                                    tint = palette.textTertiary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(
+                                    text = "لا توجد محادثات محفوظة لـ ${selectedEngine.displayName}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+                    } else {
+                        val grouped = groupConversationsByDate(conversations)
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            grouped.forEach { (header, list) ->
+                                item {
+                                    Text(
+                                        text = header,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = palette.textSecondary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        ),
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                    )
+                                }
+                                items(list, key = { it.id }) { summary ->
+                                    ConversationRow(
+                                        summary = summary,
+                                        selected = summary.id == currentConversationId,
+                                        onClick = {
+                                            viewModel.selectConversation(summary.id)
+                                            scope.launch { drawerState.close() }
+                                        },
+                                        onDelete = { viewModel.deleteConversation(summary.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.surface0)
+        ) {
+            val totalHeight = maxHeight
+            // STAGE SIZE RULE: Stage takes stageSizeRatio of screen (default 50%), stays half screen, does not shrink
+            val calculatedStageHeight = (totalHeight * stageSizeRatio).coerceIn(180.dp, totalHeight * 0.65f)
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Persistent Morphing Stage with Stitch Glow & Sparkles
+                CharacterStage(
+                    engine = selectedEngine,
+                    baseExpression = baseExpression,
+                    isStreamingTalking = isStreaming && hasFirstToken && !isTapHappy,
+                    stageHeight = calculatedStageHeight,
+                    showNewChatAction = messages.isNotEmpty(),
+                    showLaunchGreeting = showLaunchGreeting,
+                    launchGreetingText = viewModel.launchGreetingText,
+                    reduceMotion = reduceMotion,
+                    onCharacterTap = { viewModel.onCharacterTapped() },
+                    onOpenHistory = { scope.launch { drawerState.open() } },
+                    onNewChat = { viewModel.startNewChat() },
+                    onOpenSettings = onNavigateToSettings
+                )
+
+                // Lower Half: Chat Sheet overlapping stage bottom by 16dp
+                Surface(
+                    color = palette.surface0,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .navigationBarsPadding()
+                        .imePadding()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        // Engine Switcher Strip above composer
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 680.dp)
+                                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp)
+                        ) {
+                            EngineSwitcherStrip(
+                                selectedEngine = selectedEngine,
+                                onEngineSelected = { viewModel.onEngineSelected(it) }
+                            )
+                        }
+
+                        // Scrollable chat conversation or tightened empty state
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .widthIn(max = 680.dp)
+                        ) {
+                            if (messages.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState()),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    EmptyChatState(
+                                        engine = selectedEngine,
+                                        activeMode = activeMode,
+                                        hasApiKey = hasApiKey,
+                                        onSelectMode = { viewModel.onModeSelected(it) },
+                                        onSuggestionClick = { prompt ->
+                                            viewModel.sendMessage(prompt)
+                                        },
+                                        onOpenSettings = onNavigateToSettings
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = listState,
+                                    contentPadding = PaddingValues(
+                                        start = 14.dp,
+                                        end = 14.dp,
+                                        top = 8.dp,
+                                        bottom = 8.dp
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("chat_messages_list")
+                                ) {
+                                    items(messages, key = { it.id }) { msg ->
+                                        ChatMessageItem(
+                                            message = msg,
+                                            reduceMotion = reduceMotion,
+                                            onRetry = { viewModel.retryErrorMessage(it) },
+                                            onOpenSettings = onNavigateToSettings
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Chat Composer (min 56dp, grows to 5 lines)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 680.dp)
+                                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp)
+                        ) {
+                            ChatComposer(
+                                text = composerText,
+                                pendingImagePath = pendingImagePath,
+                                isStreaming = isStreaming,
+                                reduceMotion = reduceMotion,
+                                onTextChanged = { viewModel.onComposerTextChanged(it) },
+                                onPickImage = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onRemoveImage = { viewModel.removePendingImage() },
+                                onSend = { viewModel.sendMessage() },
+                                onStop = { viewModel.stopStreaming() }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun groupConversationsByDate(list: List<ConversationSummary>): Map<String, List<ConversationSummary>> {
+    val now = System.currentTimeMillis()
+    val todayFmt = SimpleDateFormat("yyyyMMdd", Locale.US)
+    val todayKey = todayFmt.format(Date(now))
+
+    val result = linkedMapOf<String, MutableList<ConversationSummary>>()
+    for (item in list) {
+        val itemKey = todayFmt.format(Date(item.updatedAt))
+        val group = when {
+            itemKey == todayKey -> "اليوم"
+            now - item.updatedAt < 24 * 3600 * 1000 * 2 -> "أمس"
+            now - item.updatedAt < 24 * 3600 * 1000 * 7 -> "هذا الأسبوع"
+            else -> "السابق"
+        }
+        result.getOrPut(group) { mutableListOf() }.add(item)
+    }
+    return result
+}
