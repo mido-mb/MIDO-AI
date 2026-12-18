@@ -46,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AiEngine
 import com.example.data.model.CharacterExpression
+import com.example.ui.AccountSyncState
 import com.example.ui.ChatViewModel
 import com.example.ui.components.CharacterStage
 import com.example.ui.components.rememberReduceMotion
@@ -105,6 +107,17 @@ fun OnboardingScreen(
     val hasGroqKey by viewModel.securePreferences.hasGroqKey.collectAsStateWithLifecycle()
     val hasOpenRouterKey by viewModel.securePreferences.hasOpenRouterKey.collectAsStateWithLifecycle()
     val hasCohereKey by viewModel.securePreferences.hasCohereKey.collectAsStateWithLifecycle()
+    val accountSyncState by viewModel.accountSyncState.collectAsStateWithLifecycle()
+
+    // If saved keys were restored from the user's Google account (e.g. after an update/reinstall),
+    // skip the onboarding key wizard automatically and go straight to chat.
+    LaunchedEffect(accountSyncState) {
+        val restored = accountSyncState as? AccountSyncState.Restored ?: return@LaunchedEffect
+        if (restored.count > 0) {
+            viewModel.securePreferences.setOnboardingCompleted(true)
+            onCompleteOnboarding()
+        }
+    }
 
     var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var isTesting by remember { mutableStateOf(false) }
@@ -135,10 +148,10 @@ fun OnboardingScreen(
     }
 
     fun persistCurrentAndAnyEnteredKeys() {
-        if (geminiKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.GEMINI, geminiKey)
-        if (groqKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.GROQ, groqKey)
-        if (openRouterKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.OPENROUTER, openRouterKey)
-        if (cohereKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.COHERE, cohereKey)
+        if (geminiKey.isNotBlank()) viewModel.saveAndSyncApiKey(AiEngine.GEMINI, geminiKey)
+        if (groqKey.isNotBlank()) viewModel.saveAndSyncApiKey(AiEngine.GROQ, groqKey)
+        if (openRouterKey.isNotBlank()) viewModel.saveAndSyncApiKey(AiEngine.OPENROUTER, openRouterKey)
+        if (cohereKey.isNotBlank()) viewModel.saveAndSyncApiKey(AiEngine.COHERE, cohereKey)
     }
 
     fun finishOnboarding() {
@@ -359,8 +372,8 @@ fun OnboardingScreen(
                                     val res = viewModel.testConnection(activeEngine, trimmed)
                                     isTesting = false
                                     if (res.isSuccess) {
-                                        viewModel.securePreferences.saveApiKey(activeEngine, trimmed)
-                                        testStatus = true to "تم الاتصال بنجاح وحفظ المفتاح مشفراً! ✨"
+                                        viewModel.saveAndSyncApiKey(activeEngine, trimmed)
+                                        testStatus = true to "تم الاتصال وحفظ المفتاح في حسابك بنجاح! ✨"
                                     } else {
                                         testStatus = false to "فشل التحقق: ${res.exceptionOrNull()?.localizedMessage ?: "تحقق من صحة المفتاح"}"
                                     }
@@ -385,7 +398,7 @@ fun OnboardingScreen(
                         Button(
                             onClick = {
                                 if (currentKey.isNotBlank()) {
-                                    viewModel.securePreferences.saveApiKey(activeEngine, currentKey)
+                                    viewModel.saveAndSyncApiKey(activeEngine, currentKey)
                                 }
                                 if (currentStep < stepEngines.lastIndex) {
                                     currentStep++

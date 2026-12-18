@@ -1,0 +1,80 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalApiKey(data, fieldName) {
+      return !(fieldName in data) || (data[fieldName] is string && data[fieldName].size() <= 512);
+    }
+
+    function isValidApiKeyVault(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidOptionalApiKey(data, 'geminiKey') &&
+             isValidOptionalApiKey(data, 'groqKey') &&
+             isValidOptionalApiKey(data, 'openRouterKey') &&
+             isValidOptionalApiKey(data, 'cohereKey') &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/api_keys/{vaultId} {
+      allow get: if isOwner(userId) && isValidId(vaultId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(vaultId) &&
+                       incoming().keys().hasAll(['userId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'geminiKey',
+                         'groqKey',
+                         'openRouterKey',
+                         'cohereKey',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidApiKeyVault(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(vaultId) &&
+                       isValidApiKeyVault(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'geminiKey',
+                         'groqKey',
+                         'openRouterKey',
+                         'cohereKey',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(vaultId);
+    }
+  }
+}

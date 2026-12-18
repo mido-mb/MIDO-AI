@@ -31,9 +31,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DarkMode
@@ -100,6 +103,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.auth.signOutWithCleanup
 import com.example.data.model.AiEngine
 import com.example.data.model.AppAccentColor
 import com.example.data.model.AppFontScale
@@ -107,6 +111,7 @@ import com.example.data.model.AppThemeMode
 import com.example.data.model.LanguageDialect
 import com.example.data.update.UpdateManager
 import com.example.data.update.UpdateUiState
+import com.example.ui.AccountSyncState
 import com.example.ui.ChatViewModel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalMidoPalette
@@ -154,6 +159,7 @@ fun SettingsScreen(
     val themeMode by viewModel.securePreferences.themeMode.collectAsStateWithLifecycle()
     val accentColor by viewModel.securePreferences.accentColor.collectAsStateWithLifecycle()
     val fontScale by viewModel.securePreferences.fontScale.collectAsStateWithLifecycle()
+    val accountSyncState by viewModel.accountSyncState.collectAsStateWithLifecycle()
 
     var selectedCategory by remember { mutableStateOf(SettingsCategory.ALL) }
     var showClearConversationsDialog by remember { mutableStateOf(false) }
@@ -327,6 +333,86 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // ================================================= حساب Google ومزامنة المفاتيح
+                if (viewModel.currentUserId != null && (selectedCategory == SettingsCategory.ALL || showKeys || showSystem)) {
+                    SettingsGroupHeader("حساب Google ومزامنة المفاتيح")
+
+                    SettingsSectionCard(
+                        title = viewModel.userDisplayName?.takeIf { it.isNotBlank() } ?: "حساب Google مرتبط",
+                        icon = Icons.Outlined.AccountCircle
+                    ) {
+                        if (!viewModel.userEmail.isNullOrBlank()) {
+                            Text(
+                                text = viewModel.userEmail,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                    textDirection = TextDirection.Ltr
+                                )
+                            )
+                        }
+
+                        val syncText = when (val s = accountSyncState) {
+                            AccountSyncState.Idle -> "مفاتيحك محفوظة بأمان في حسابك وتُسترجع تلقائياً بعد أي تحديث."
+                            AccountSyncState.Syncing -> "جارٍ مزامنة المفاتيح مع حسابك..."
+                            AccountSyncState.Saved -> "تم حفظ مفاتيحك ومزامنتها مع حسابك ✅"
+                            is AccountSyncState.Restored -> if (s.afterUpdate) {
+                                "تم تحديث التطبيق واسترجاع ${s.count} من مفاتيحك تلقائياً ✅"
+                            } else {
+                                "تم استرجاع ${s.count} من مفاتيحك المحفوظة ✅"
+                            }
+                            is AccountSyncState.Error -> s.message
+                        }
+
+                        Text(
+                            text = syncText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (accountSyncState is AccountSyncState.Error) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    palette.textSecondary
+                                }
+                            )
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.manualRestoreKeysFromCloud() },
+                                enabled = accountSyncState !is AccountSyncState.Syncing,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sync_restore_keys_button")
+                            ) {
+                                Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("مزامنة الآن")
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    signOutWithCleanup(
+                                        context = context,
+                                        scope = scope,
+                                        beforeSignOut = { viewModel.clearLocalSessionOnSignOut() }
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sign_out_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("تسجيل الخروج")
+                            }
+                        }
+                    }
+                }
+
                 // ================================================= المظهر والتخصيص
                 if (showAppearance) {
                     SettingsGroupHeader("المظهر والتخصيص")
@@ -1078,9 +1164,8 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         showClearKeysDialog = false
-                        viewModel.stopStreaming()
-                        viewModel.securePreferences.clearApiKeysOnly()
-                        dataStatus = "تمسحات المفاتيح من التخزين المشفّر."
+                        viewModel.clearAllApiKeysAndSync()
+                        dataStatus = "تمسحات المفاتيح من الجهاز ومن حسابك السحابي."
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -1360,9 +1445,9 @@ private fun EngineConfigCard(
                 onClick = {
                     val trimmed = inputKey.trim()
                     if (trimmed.isNotEmpty()) {
-                        viewModel.securePreferences.saveApiKey(engine, trimmed)
+                        viewModel.saveAndSyncApiKey(engine, trimmed)
                         inputKey = ""
-                        testStatus = "تم تشفير المفتاح وحفظه بنجاح."
+                        testStatus = "تم تشفير المفتاح وحفظه في حسابك بنجاح."
                     }
                 },
                 enabled = inputKey.isNotBlank(),
@@ -1408,9 +1493,9 @@ private fun EngineConfigCard(
             if (hasKey) {
                 OutlinedButton(
                     onClick = {
-                        viewModel.securePreferences.clearApiKey(engine)
+                        viewModel.clearAndSyncApiKey(engine)
                         inputKey = ""
-                        testStatus = "تمت إزالة المفتاح."
+                        testStatus = "تمت إزالة المفتاح من الجهاز وحسابك."
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {

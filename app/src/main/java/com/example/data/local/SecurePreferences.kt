@@ -409,6 +409,26 @@ class SecurePreferences(
         _hasCohereKey.value = false
     }
 
+    /**
+     * When a newer app versionCode is installed, clears local encrypted API keys (and the
+     * AndroidKeyStore master key) so stale local credentials never conflict after an update.
+     * The user's keys remain safely backed up in their Google account and restore automatically.
+     */
+    fun checkAndHandleAppUpdate(currentVersionCode: Int): Boolean {
+        val lastSeen = settingsPrefs.getInt(KEY_LAST_SEEN_VERSION_CODE, -1)
+        if (lastSeen == -1) {
+            settingsPrefs.edit().putInt(KEY_LAST_SEEN_VERSION_CODE, currentVersionCode).apply()
+            return false
+        }
+        return if (currentVersionCode > lastSeen) {
+            clearApiKeysOnly()
+            settingsPrefs.edit().putInt(KEY_LAST_SEEN_VERSION_CODE, currentVersionCode).apply()
+            true
+        } else {
+            false
+        }
+    }
+
     fun clearAll() {
         securePrefs.edit().clear().apply()
         keyCipher.deleteKey()
@@ -536,6 +556,7 @@ class SecurePreferences(
         private const val KEY_REQUEST_DATE = "daily_request_date"
         private const val KEY_DISCUSSION_ROUNDS = "discussion_rounds"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+        private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
 
         const val MIN_DISCUSSION_ROUNDS = 0
         const val MAX_DISCUSSION_ROUNDS = 2

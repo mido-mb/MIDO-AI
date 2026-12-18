@@ -1,0 +1,48 @@
+{
+  "entities": {
+    "ApiKeyVault": {
+      "title": "ApiKeyVault",
+      "description": "Owner-only cloud backup of a user's personal AI provider API keys so keys survive app updates and reinstalls.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner. Immutable after creation."
+        },
+        "geminiKey": {
+          "type": "string",
+          "description": "Optional Gemini API key (max 512 chars; empty string when cleared)."
+        },
+        "groqKey": {
+          "type": "string",
+          "description": "Optional Groq API key (max 512 chars; empty string when cleared)."
+        },
+        "openRouterKey": {
+          "type": "string",
+          "description": "Optional OpenRouter API key (max 512 chars; empty string when cleared)."
+        },
+        "cohereKey": {
+          "type": "string",
+          "description": "Optional Cohere API key (max 512 chars; empty string when cleared)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp written with FieldValue.serverTimestamp(). Immutable after creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/api_keys/{vaultId}": {
+      "schema": { "$ref": "#/entities/ApiKeyVault" },
+      "description": "Private API key backup document scoped strictly to the authenticated owner userId."
+    }
+  }
+}

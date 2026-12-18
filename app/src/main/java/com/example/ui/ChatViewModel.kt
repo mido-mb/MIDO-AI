@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
+import com.example.data.cloud.UserKeysRepository
 import com.example.data.local.ChatDatabase
 import com.example.data.local.ConversationSummary
 import com.example.data.local.MemoryEntity
@@ -54,8 +55,23 @@ data class QuotaFailoverPrompt(
     val fallbackEngine: AiEngine
 )
 
+sealed interface AccountSyncState {
+    data object Idle : AccountSyncState
+    data object Syncing : AccountSyncState
+    data class Restored(val count: Int, val afterUpdate: Boolean = false) : AccountSyncState
+    data object Saved : AccountSyncState
+    data class Error(val message: String) : AccountSyncState
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
-class ChatViewModel(application: Application) : AndroidViewModel(application) {
+class ChatViewModel @JvmOverloads constructor(
+    application: Application,
+    private val userKeysRepository: UserKeysRepository? = null,
+    val currentUserId: String? = null,
+    val userEmail: String? = null,
+    val userDisplayName: String? = null,
+    private val localKeysClearedForUpdate: Boolean = false
+) : AndroidViewModel(application) {
 
     private val database: ChatDatabase = Room.databaseBuilder(
         application,
@@ -82,6 +98,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val temperature: StateFlow<Float> = securePreferences.temperature
     val languageDialect: StateFlow<LanguageDialect> = securePreferences.languageDialect
     val hasCompletedOnboarding: StateFlow<Boolean> = securePreferences.hasCompletedOnboarding
+
+    private val _accountSyncState = MutableStateFlow<AccountSyncState>(AccountSyncState.Idle)
+    val accountSyncState: StateFlow<AccountSyncState> = _accountSyncState.asStateFlow()
 
     // Currently speaking engine (for character hoodie and accent on stage in Group Chat)
     private val _activeSpeakingEngine = MutableStateFlow(AiEngine.GEMINI)
@@ -235,6 +254,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { selectedEngine.collect { refreshActivities() } }
         viewModelScope.launch {
             updateManager.checkForUpdates(isManualCheck = false)
+        }
+        if (currentUserId != null && userKeysRepository != null) {
+            viewModelScope.launch {
+                syncAndRestoreKeysFromCloud(afterUpdate = localKeysClearedForUpdate)
+            }
         }
         viewModelScope.launch {
             val latest = repository.getLatestConversation()
@@ -1799,6 +1823,122 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissUpdate() {
         updateManager.dismissUpdate()
+    }
+
+    fun prepareForManualUpdate() {
+        // Clear local encrypted API keys before manual uninstall/reinstall so there are no stale conflicts.
+        // The cloud vault in Firestore remains untouched and restores when the user signs back in.
+        stopAllWork()
+        securePreferences.clearApiKeysOnly()
+    }
+
+    fun clearLocalSessionOnSignOut() {
+        stopAllWork()
+        voiceInputManager.stopListening()
+        securePreferences.clearApiKeysOnly()
+    }
+
+    fun saveAndSyncApiKey(engine: AiEngine, apiKey: String) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) {
+            clearAndSyncApiKey(engine)
+            return
+        }
+        securePreferences.saveApiKey(engine, trimmed)
+        val uid = currentUserId ?: return
+        val repo = userKeysRepository ?: return
+        viewModelScope.launch {
+            _accountSyncState.value = AccountSyncState.Syncing
+            val result = repo.saveKey(uid, engine, trimmed)
+            _accountSyncState.value = if (result.isSuccess) {
+                AccountSyncState.Saved
+            } else {
+                AccountSyncState.Error("حُفظ المفتاح محلياً لكن تعذّرت المزامنة مع حسابك.")
+            }
+        }
+    }
+
+    fun clearAndSyncApiKey(engine: AiEngine) {
+        securePreferences.clearApiKey(engine)
+        val uid = currentUserId ?: return
+        val repo = userKeysRepository ?: return
+        viewModelScope.launch {
+            _accountSyncState.value = AccountSyncState.Syncing
+            val result = repo.clearKey(uid, engine)
+            _accountSyncState.value = if (result.isSuccess) {
+                AccountSyncState.Saved
+            } else {
+                AccountSyncState.Error("أُزيل المفتاح محلياً لكن تعذّر تحديث النسخة السحابية.")
+            }
+        }
+    }
+
+    fun clearAllApiKeysAndSync() {
+        stopStreaming()
+        securePreferences.clearApiKeysOnly()
+        val uid = currentUserId ?: return
+        val repo = userKeysRepository ?: return
+        viewModelScope.launch {
+            _accountSyncState.value = AccountSyncState.Syncing
+            val result = repo.clearAllKeys(uid)
+            _accountSyncState.value = if (result.isSuccess) {
+                AccountSyncState.Saved
+            } else {
+                AccountSyncState.Error("مُسحت المفاتيح محلياً لكن تعذّر مسحها من حسابك.")
+            }
+        }
+    }
+
+    fun manualRestoreKeysFromCloud() {
+        viewModelScope.launch {
+            syncAndRestoreKeysFromCloud(afterUpdate = false)
+        }
+    }
+
+    private suspend fun syncAndRestoreKeysFromCloud(afterUpdate: Boolean) {
+        val uid = currentUserId ?: return
+        val repo = userKeysRepository ?: return
+        _accountSyncState.value = AccountSyncState.Syncing
+        val fetchResult = repo.fetchVault(uid)
+        fetchResult.onFailure {
+            _accountSyncState.value = AccountSyncState.Error("تعذّر استرجاع المفاتيح من حسابك. تحقق من الاتصال.")
+            return
+        }
+        val cloudKeys = fetchResult.getOrNull()?.toNonBlankMap().orEmpty()
+        var restoredCount = 0
+        cloudKeys.forEach { (engine, key) ->
+            if (securePreferences.getApiKey(engine) != key) {
+                securePreferences.saveApiKey(engine, key)
+                restoredCount++
+            }
+        }
+        if (cloudKeys.isNotEmpty()) {
+            securePreferences.setOnboardingCompleted(true)
+        }
+
+        // Back up any local keys that are not yet saved in the user's cloud vault.
+        val missingInCloud = buildMap<AiEngine, String> {
+            AiEngine.keyEntryEngines.forEach { engine ->
+                val localKey = securePreferences.getApiKey(engine)
+                if (!localKey.isNullOrBlank() && cloudKeys[engine].isNullOrBlank()) {
+                    put(engine, localKey)
+                }
+            }
+        }
+        if (missingInCloud.isNotEmpty()) {
+            val saveRes = repo.saveAllKeys(uid, missingInCloud)
+            _accountSyncState.value = if (saveRes.isSuccess) {
+                if (restoredCount > 0) AccountSyncState.Restored(restoredCount, afterUpdate) else AccountSyncState.Saved
+            } else {
+                AccountSyncState.Error("تعذّر حفظ المفاتيح المحلية في حسابك.")
+            }
+        } else {
+            _accountSyncState.value = if (restoredCount > 0 || afterUpdate) {
+                AccountSyncState.Restored(cloudKeys.size, afterUpdate)
+            } else {
+                AccountSyncState.Idle
+            }
+        }
     }
 
     private suspend fun buildEnrichedSystemPrompt(base: String): String {

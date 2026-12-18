@@ -442,6 +442,7 @@ fun UpdateScreen(
                         ?.takeIf { it.startsWith("https://") }
                         ?: UpdateManager.LATEST_APK_URL
                     val openManualDownload: () -> Unit = {
+                        viewModel.prepareForManualUpdate()
                         runCatching {
                             context.startActivity(
                                 Intent(Intent.ACTION_VIEW, Uri.parse(manualDownloadUrl)).apply {
@@ -519,7 +520,7 @@ fun UpdateScreen(
                             Text("تحديث يدوي", fontWeight = FontWeight.Bold)
                         }
                         Text(
-                            text = "يجب إلغاء تثبيت النسخة القديمة وتحميل الجديدة",
+                            text = "يجب إلغاء تثبيت النسخة القديمة وتحميل الجديدة — مفاتيحك محفوظة في حساب Google وستُسترجع تلقائياً بعد تسجيل الدخول",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.textSecondary

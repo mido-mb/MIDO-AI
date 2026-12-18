@@ -12,4 +12,9 @@
     <string name="cd_copy_code">نسخ الكود</string>
     <string name="cd_toggle_key_visibility">إظهار أو إخفاء المفتاح</string>
     <string name="cd_delete_conversation">حذف المحادثة</string>
+    <string name="cd_google_account">حساب Google</string>
+    <string name="auth_screen_title">سجّل الدخول بحساب Google</string>
+    <string name="auth_screen_subtitle">أدخل مفاتيحك مرة واحدة فقط لتحفظها بأمان في حسابك، وتُسترجع تلقائياً بعد أي تحديث أو إعادة تثبيت.</string>
+    <string name="auth_sign_in_button">تسجيل الدخول عبر Google</string>
+    <string name="auth_privacy_note">مفاتيحك مشفّرة ومحفوظة في حسابك الخاص فقط، ولا يمكن لأي مستخدم آخر الوصول إليها.</string>
 </resources>
