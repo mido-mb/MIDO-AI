@@ -1,8 +1,8 @@
 {
-  "versionCode": 10,
-  "versionName": "10.0",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v10.apk",
-  "apkSha256": "ed215177d92293e54d5dfb06b4769cac4349b797c233be4f7852f126744e93ac",
-  "changelog": "feat(update): bump app version and improve APK naming and update flow",
+  "versionCode": 11,
+  "versionName": "11.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v11.apk",
+  "apkSha256": "85bcd6383600ab59b331aa1e44fd89f3f2572c713003c826738f31c552d8e3db",
+  "changelog": "feat(ai): replace Mistral engine with Cohere",
   "mandatory": false
 }
