@@ -222,19 +222,22 @@ fun SettingsScreen(
                     icon = Icons.Outlined.NetworkCheck
                 ) {
                     Text(
-                        text = "اختر المحرك المستخدم افتراضياً. تؤثر درجة الإبداع في طلبات Gemini وGroq وOpenRouter.",
+                        text = "اختر المحرك المستخدم افتراضياً. تؤثر درجة الإبداع في طلبات Gemini وGroq وOpenRouter وNemotron.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AiEngine.individualEngines.forEach { engine ->
-                            SettingsChoice(
-                                label = engine.arabicBadge,
-                                selected = selectedEngine == engine,
-                                onClick = { viewModel.onEngineSelected(engine) },
-                                modifier = Modifier.weight(1f),
-                                testTag = "settings_engine_${engine.id}"
-                            )
+                    AiEngine.selectableEngines.chunked(2).forEach { engineRow ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            engineRow.forEach { engine ->
+                                SettingsChoice(
+                                    label = engine.arabicBadge,
+                                    selected = selectedEngine == engine,
+                                    onClick = { viewModel.onEngineSelected(engine) },
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "settings_engine_${engine.id}"
+                                )
+                            }
+                            if (engineRow.size == 1) Spacer(modifier = Modifier.weight(1f))
                         }
                     }
 
@@ -283,14 +286,14 @@ fun SettingsScreen(
                     }
                     SettingsSwitchRow(
                         title = "تحريك الشخصية",
-                        description = "تشغيل حركات التنفس والتفاعل.",
+                        description = "السماح بحركة اليد أثناء التحية.",
                         checked = characterAnimationEnabled,
                         onCheckedChange = viewModel.securePreferences::setCharacterAnimationEnabled,
                         testTag = "character_animation_switch"
                     )
                     SettingsSwitchRow(
                         title = "تقليل الحركة",
-                        description = "إيقاف الحركات لتجربة بصرية أكثر هدوءاً.",
+                        description = "إيقاف حركة اليد أثناء التحية.",
                         checked = reduceMotionSetting,
                         onCheckedChange = viewModel.securePreferences::setReduceMotionSetting,
                         testTag = "reduce_motion_switch"
@@ -575,7 +578,11 @@ private fun EngineKeyConfigCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "احصل على مفتاح مجاني من ${engine.keyConsoleName}",
+                        text = if (engine == AiEngine.NVIDIA_NEMOTRON) {
+                            "إدارة مفتاح OpenRouter المستخدم لهذا المحرك"
+                        } else {
+                            "احصل على مفتاح مجاني من ${engine.keyConsoleName}"
+                        },
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = engine.stageColor
@@ -614,8 +621,15 @@ private fun EngineKeyConfigCard(
             )
         }
 
-        // Key Input with Paste & Show/Hide
-        OutlinedTextField(
+        if (engine == AiEngine.NVIDIA_NEMOTRON) {
+            Text(
+                text = "يستخدم مفتاح OpenRouter المحفوظ نفسه. الطبقة المجانية محدودة بنحو 50 طلباً يومياً وسياق يصل إلى مليون رمز؛ قد تتغير الحدود.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
+        }
+
+        if (engine != AiEngine.NVIDIA_NEMOTRON) OutlinedTextField(
             value = inputKey,
             onValueChange = {
                 inputKey = it
@@ -696,7 +710,33 @@ private fun EngineKeyConfigCard(
         }
 
         // Action Buttons: Save beside Test Connection
-        Row(
+        if (engine == AiEngine.NVIDIA_NEMOTRON) {
+            OutlinedButton(
+                onClick = {
+                    isTesting = true
+                    testStatus = "جاري اختبار الاتصال..."
+                    scope.launch {
+                        val res = viewModel.testConnection(engine)
+                        isTesting = false
+                        testStatus = res.getOrElse { "فشل الاتصال: ${it.localizedMessage}" }
+                    }
+                },
+                enabled = hasKey && !isTesting,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = engine.stageColor),
+                border = BorderStroke(1.dp, engine.stageColor),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+            ) {
+                if (isTesting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = engine.stageColor
+                    )
+                } else {
+                    Text("اختبار اتصال Nemotron")
+                }
+            }
+        } else Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

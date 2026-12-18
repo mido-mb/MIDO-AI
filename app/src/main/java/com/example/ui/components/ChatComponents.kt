@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -111,6 +113,7 @@ fun EngineSwitcherStrip(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -137,7 +140,7 @@ fun EngineSwitcherStrip(
                     if (isSelected) engine.stageColor else palette.outlineSecondary
                 ),
                 modifier = Modifier
-                    .weight(1f)
+                    .widthIn(min = 74.dp, max = 116.dp)
                     .heightIn(min = 38.dp)
                     .clip(RoundedCornerShape(50.dp))
                     .clickable {
@@ -174,7 +177,8 @@ fun EngineSwitcherStrip(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.5.sp
                         ),
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -455,6 +459,7 @@ private fun AssistantMessageBubble(
         AiEngine.GEMINI -> BrandBlue
         AiEngine.GROQ -> Color(0xFFF05138)
         AiEngine.OPENROUTER -> Color(0xFF818CF8)
+        AiEngine.NVIDIA_NEMOTRON -> Color(0xFF76B900)
         AiEngine.GROUP -> Color(0xFF6366F1)
     }
 

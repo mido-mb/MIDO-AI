@@ -8,6 +8,7 @@ internal fun temperatureForRequest(engine: AiEngine, value: Float): Double {
         AiEngine.GEMINI -> 0f..2f
         AiEngine.GROQ -> 0f..2f
         AiEngine.OPENROUTER -> 0f..2f
+        AiEngine.NVIDIA_NEMOTRON -> 0f..2f
         AiEngine.GROUP -> 0f..2f
     }
     return safeValue.coerceIn(range).toDouble()

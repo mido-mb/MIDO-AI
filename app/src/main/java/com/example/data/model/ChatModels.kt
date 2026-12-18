@@ -38,6 +38,15 @@ enum class AiEngine(
         keyConsoleUrl = "https://openrouter.ai/keys",
         keyConsoleName = "openrouter.ai/keys"
     ),
+    NVIDIA_NEMOTRON(
+        id = "nemotron",
+        displayName = "Nemotron 3 Ultra",
+        arabicBadge = "Nemotron",
+        stageColor = Color(0xFF76B900),
+        defaultModel = "nvidia/nemotron-3-ultra-550b-a55b:free",
+        keyConsoleUrl = "https://openrouter.ai/keys",
+        keyConsoleName = "OpenRouter (المفتاح المحفوظ)"
+    ),
     GROUP(
         id = "group",
         displayName = "محادثة جماعية",
@@ -55,7 +64,8 @@ enum class AiEngine(
             return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: GEMINI
         }
         val selectableEngines: List<AiEngine> get() = entries.toList()
-        val individualEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER)
+        val individualEngines: List<AiEngine>
+            get() = listOf(GEMINI, GROQ, OPENROUTER, NVIDIA_NEMOTRON)
     }
 }
 

@@ -589,14 +589,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val currentEngine = selectedEngine.value
         if (currentEngine != AiEngine.GROUP) return
 
-        val summarizerEngine = listOf(AiEngine.GEMINI, AiEngine.GROQ, AiEngine.OPENROUTER)
+        val summarizerEngine = AiEngine.individualEngines
             .firstOrNull { securePreferences.hasKeyForEngine(it) } ?: AiEngine.GEMINI
 
         _activeSpeakingEngine.value = summarizerEngine
         _groupRoundInfo.value = "صياغة الملخص المتفق عليه من ${summarizerEngine.displayName}..."
 
         viewModelScope.launch {
-            val prompt = "بصفتك ممثلاً عن المجموعة، لخص بإيجاز النقاط المتفق عليها بين المحركات الثلاثة وأهم التوصيات العملية."
+            val prompt = "بصفتك ممثلاً عن المجموعة، لخص بإيجاز النقاط المتفق عليها بين المحركات وأهم التوصيات العملية."
             repository.insertUserMessage(convId, "📋 طلب ملخص متفق عليه", null, AiEngine.GROUP)
             val baseSys = "أنت تلخص النقاط المتفق عليها بين المحركات المختلفة في هذه المحادثة الجماعية. قدم ملخصاً تنفيذياً شاملاً وواضحاً باللغة العربية مع نقاط عملية ومحددة."
             val enrichedPrompt = buildEnrichedSystemPrompt(baseSys)
@@ -649,7 +649,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _lastErrorType.value = null
 
         val availableEngines = AiEngine.individualEngines
-        val maxReplies = 6
+        val maxReplies = availableEngines.size * 2
         var replyCount = 0
 
         streamJob = viewModelScope.launch {
@@ -676,7 +676,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             continue
                         }
 
-                        val base = "${_activeMode.value.systemPrompt} أنت في محادثة جماعية ذكية مع المحركات الأخرى (Gemini و Groq و OpenRouter). علّق على ما قاله زملاؤك بروح تعاونية أو نقد بناء، وأضف لمستك ورؤيتك باحترافية وإيجاز دون تكرار ما تم ذكره."
+                        val base = "${_activeMode.value.systemPrompt} أنت في محادثة جماعية ذكية مع المحركات الأخرى (Gemini و Groq و OpenRouter و NVIDIA Nemotron). علّق على ما قاله زملاؤك بروح تعاونية أو نقد بناء، وأضف لمستك ورؤيتك باحترافية وإيجاز دون تكرار ما تم ذكره."
                         val groupSystemPrompt = buildEnrichedSystemPrompt(base)
                         streamSingleEngineTurn(
                             conversationId = conversationId,

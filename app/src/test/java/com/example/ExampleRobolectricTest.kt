@@ -35,6 +35,14 @@ class ExampleRobolectricTest {
         assertTrue(context.resources.getDrawable(R.drawable.char_groq_talking, null) != null)
         assertTrue(context.resources.getDrawable(R.drawable.char_openrouter_happy, null) != null)
         assertTrue(context.resources.getDrawable(R.drawable.char_openrouter_error, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_nemotron_idle, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_eyes_front, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_eyes_blink, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_mouth_talk_open, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_hands_wave_a, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_hands_wave_gemini, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_hands_wave_groq, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_hands_wave_openrouter, null) != null)
     }
 
     @Test
@@ -69,6 +77,12 @@ class ExampleRobolectricTest {
         prefs.saveApiKey(AiEngine.OPENROUTER, openRouterKey)
         assertTrue(prefs.hasKeyForEngine(AiEngine.OPENROUTER))
         assertEquals(openRouterKey, prefs.getApiKey(AiEngine.OPENROUTER))
+        assertTrue(prefs.hasKeyForEngine(AiEngine.NVIDIA_NEMOTRON))
+        assertEquals(openRouterKey, prefs.getApiKey(AiEngine.NVIDIA_NEMOTRON))
+        assertEquals(
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            prefs.getModelForEngine(AiEngine.NVIDIA_NEMOTRON)
+        )
 
         // Verify plain text is not stored in raw shared prefs
         val rawStored = context.getSharedPreferences("mido_secure_prefs", Context.MODE_PRIVATE)
@@ -215,7 +229,7 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val history = emptyList<MessageEntity>()
         val openAi = OpenAiCompatibleStreamingClient(context)
-        for (engine in listOf(AiEngine.GROQ, AiEngine.OPENROUTER)) {
+        for (engine in listOf(AiEngine.GROQ, AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON)) {
             val chatRequest = openAi.buildRequestJson(
                 modelId = engine.defaultModel,
                 systemPrompt = "system",
