@@ -1,8 +1,8 @@
 {
-  "versionCode": 7,
-  "versionName": "2.5",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk?v=7",
-  "apkSha256": "bd4e72cfe3cf9c5e67a7b5c65eca9353b5950efa8ab283f712e3300e594615ea",
-  "changelog": "feat(app): bump version to 2.5 and improve update flow",
+  "versionCode": 10,
+  "versionName": "10.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v10.apk",
+  "apkSha256": "ed215177d92293e54d5dfb06b4769cac4349b797c233be4f7852f126744e93ac",
+  "changelog": "feat(update): bump app version and improve APK naming and update flow",
   "mandatory": false
 }
