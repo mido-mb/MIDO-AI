@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "2.4",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk",
-  "apkSha256": "",
-  "changelog": "إزالة لوحة أزرار المحادثة الجماعية المزدحمة (اسأل المحرك / ملخص / كملو النقاش) لجعل الشاشة أنظف وأوسع، مع إبقاء شريط حالة خفيف يظهر فقط أثناء تشغيل النقاش.",
+  "versionCode": 7,
+  "versionName": "2.5",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk?v=7",
+  "apkSha256": "bd4e72cfe3cf9c5e67a7b5c65eca9353b5950efa8ab283f712e3300e594615ea",
+  "changelog": "feat(app): bump version to 2.5 and improve update flow",
   "mandatory": false
 }
