@@ -71,7 +71,7 @@ class OpenAiCompatibleStreamingClient(
 
         val baseUrl = when (engine) {
             AiEngine.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
-            AiEngine.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
+            AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> "https://openrouter.ai/api/v1/chat/completions"
             else -> ""
         }
 
@@ -88,7 +88,7 @@ class OpenAiCompatibleStreamingClient(
             .addHeader("Authorization", "Bearer $cleanKey")
             .addHeader("Content-Type", "application/json")
 
-        if (engine == AiEngine.OPENROUTER) {
+        if (engine == AiEngine.OPENROUTER || engine == AiEngine.NVIDIA_NEMOTRON) {
             reqBuilder.addHeader("HTTP-Referer", "https://mido.ai")
             reqBuilder.addHeader("X-Title", "MIDO AI")
         }
@@ -192,7 +192,7 @@ class OpenAiCompatibleStreamingClient(
 
             val baseUrl = when (engine) {
                 AiEngine.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
-                AiEngine.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
+                AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> "https://openrouter.ai/api/v1/chat/completions"
                 else -> ""
             }
 
@@ -210,7 +210,7 @@ class OpenAiCompatibleStreamingClient(
                 .addHeader("Authorization", "Bearer $cleanKey")
                 .addHeader("Content-Type", "application/json")
 
-            if (engine == AiEngine.OPENROUTER) {
+            if (engine == AiEngine.OPENROUTER || engine == AiEngine.NVIDIA_NEMOTRON) {
                 reqBuilder.addHeader("HTTP-Referer", "https://mido.ai")
                 reqBuilder.addHeader("X-Title", "MIDO AI")
             }
@@ -291,38 +291,6 @@ class OpenAiCompatibleStreamingClient(
                 ChatErrorType.QUOTA_EXCEEDED to
                     "تم تجاوز حد الطلبات في ${engine.displayName}. انتظر لحظات ثم أعد المحاولة."
             }
-
-            private fun appendMessage(messages: JSONArray, role: String, content: Any) {
-                val previous = messages.optJSONObject(messages.length() - 1)
-                if (previous?.optString("role") != role) {
-                    messages.put(JSONObject().put("role", role).put("content", content))
-                    return
-                }
-
-                val previousContent = previous.opt("content")
-                if (previousContent is String && content is String) {
-                    previous.put("content", listOf(previousContent, content).filter { it.isNotBlank() }.joinToString("\n"))
-                    return
-                }
-
-                val parts = when (previousContent) {
-                    is JSONArray -> previousContent
-                    is String -> JSONArray().put(JSONObject().put("type", "text").put("text", previousContent))
-                    else -> JSONArray()
-                }
-                when (content) {
-                    is JSONArray -> for (i in 0 until content.length()) parts.put(content.get(i))
-                    is String -> if (content.isNotBlank()) {
-                        parts.put(JSONObject().put("type", "text").put("text", content))
-                    }
-                }
-                previous.put("content", parts)
-            }
-
-            private fun JSONObject.stringValue(key: String): String? =
-                if (isNull(key)) null else opt(key) as? String
-
-            private fun String.isNullReply(): Boolean = trim().equals("null", ignoreCase = true)
             code == 401 || code == 403 || lower.contains("invalid_api_key") || lower.contains("unauthorized") -> {
                 ChatErrorType.INVALID_KEY to
                     "مفتاح ${engine.displayName} غير صالح. تحقق منه في الإعدادات."
@@ -337,6 +305,38 @@ class OpenAiCompatibleStreamingClient(
             }
         }
     }
+
+    private fun appendMessage(messages: JSONArray, role: String, content: Any) {
+        val previous = messages.optJSONObject(messages.length() - 1)
+        if (previous?.optString("role") != role) {
+            messages.put(JSONObject().put("role", role).put("content", content))
+            return
+        }
+
+        val previousContent = previous.opt("content")
+        if (previousContent is String && content is String) {
+            previous.put("content", listOf(previousContent, content).filter { it.isNotBlank() }.joinToString("\n"))
+            return
+        }
+
+        val parts = when (previousContent) {
+            is JSONArray -> previousContent
+            is String -> JSONArray().put(JSONObject().put("type", "text").put("text", previousContent))
+            else -> JSONArray()
+        }
+        when (content) {
+            is JSONArray -> for (i in 0 until content.length()) parts.put(content.get(i))
+            is String -> if (content.isNotBlank()) {
+                parts.put(JSONObject().put("type", "text").put("text", content))
+            }
+        }
+        previous.put("content", parts)
+    }
+
+    private fun JSONObject.stringValue(key: String): String? =
+        if (isNull(key)) null else opt(key) as? String
+
+    private fun String.isNullReply(): Boolean = trim().equals("null", ignoreCase = true)
 
     private fun isNetworkAvailable(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

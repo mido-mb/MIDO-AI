@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -54,6 +56,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
@@ -62,14 +65,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.local.ConversationSummary
+import com.example.data.model.AiEngine
 import com.example.ui.ChatViewModel
 import com.example.ui.components.CharacterStage
 import com.example.ui.components.ChatComposer
@@ -320,9 +327,20 @@ fun ChatScreen(
                 .fillMaxSize()
                 .background(palette.surface0)
         ) {
-            val totalHeight = maxHeight
-            // STAGE SIZE RULE: Stage takes stageSizeRatio of screen (default 50%), stays half screen, does not shrink
+            val density = LocalDensity.current
+            val layoutDirection = LocalLayoutDirection.current
+            val imeBottomPx = WindowInsets.ime.getBottom(density)
+            var stableTotalHeight by remember { mutableStateOf(0.dp) }
+            if (imeBottomPx == 0 || maxHeight > stableTotalHeight) {
+                stableTotalHeight = maxHeight
+            }
+            val totalHeight = if (stableTotalHeight > 0.dp) stableTotalHeight else maxHeight
+            // STAGE SIZE RULE: Stage takes stageSizeRatio of full screen (default 50%), never shrinks when keyboard opens
             val calculatedStageHeight = (totalHeight * stageSizeRatio).coerceIn(180.dp, totalHeight * 0.65f)
+
+            var characterSwipeOffsetPx by remember { mutableFloatStateOf(0f) }
+            val maxSwipeRangePx = with(density) { 140.dp.toPx() }
+            val swipeSwitchThresholdPx = with(density) { 58.dp.toPx() }
 
             Column(modifier = Modifier.fillMaxSize()) {
                 // Persistent Morphing Stage with Stitch Glow & Sparkles
@@ -344,10 +362,29 @@ fun ChatScreen(
                     tapReactionText = tapReactionText,
                     shareGreetingText = shareGreetingText,
                     isVoiceListening = isVoiceListening,
-                    voiceRms = voiceRms
+                    voiceRms = voiceRms,
+                    swipeOffsetPx = characterSwipeOffsetPx,
+                    onSwipeOffsetChanged = { characterSwipeOffsetPx = it },
+                    onSwipeRelease = { releaseOffsetPx ->
+                        val sign = when {
+                            releaseOffsetPx > swipeSwitchThresholdPx -> 1
+                            releaseOffsetPx < -swipeSwitchThresholdPx -> -1
+                            else -> 0
+                        }
+                        if (sign != 0) {
+                            val engines = AiEngine.selectableEngines
+                            val curIndex = engines.indexOf(selectedEngine)
+                            val indexDelta = if (layoutDirection == LayoutDirection.Rtl) -sign else sign
+                            val target = engines.getOrNull(curIndex + indexDelta)
+                            if (target != null) {
+                                viewModel.onEngineSelected(target)
+                            }
+                        }
+                        characterSwipeOffsetPx = 0f
+                    }
                 )
 
-                // Lower Half: Chat Sheet overlapping stage bottom by 16dp
+                // Lower Half: Chat Sheet
                 Surface(
                     color = palette.surface0,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -361,7 +398,7 @@ fun ChatScreen(
                         modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // Engine Switcher Strip above composer
+                        // Engine Switcher Strip above composer with sliding glass bubble
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -370,7 +407,9 @@ fun ChatScreen(
                         ) {
                             EngineSwitcherStrip(
                                 selectedEngine = selectedEngine,
-                                onEngineSelected = { viewModel.onEngineSelected(it) }
+                                onEngineSelected = { viewModel.onEngineSelected(it) },
+                                swipeDragOffsetPx = characterSwipeOffsetPx,
+                                maxSwipeDragPx = maxSwipeRangePx
                             )
                         }
                         if (selectedEngine == com.example.data.model.AiEngine.GROUP) {

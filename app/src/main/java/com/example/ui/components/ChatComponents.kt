@@ -99,83 +99,220 @@ import com.example.ui.theme.NavyText
 import java.io.File
 import java.util.Locale
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
 @Composable
 fun EngineSwitcherStrip(
     selectedEngine: AiEngine,
     onEngineSelected: (AiEngine) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    swipeDragOffsetPx: Float = 0f,
+    maxSwipeDragPx: Float = 380f
 ) {
     val palette = LocalMidoPalette.current
     val view = LocalView.current
+    val layoutDirection = LocalLayoutDirection.current
+    val engines = AiEngine.selectableEngines
 
-    Row(
+    var stripWidthPx by remember { mutableStateOf(0f) }
+    val tabBounds = remember { androidx.compose.runtime.mutableStateMapOf<AiEngine, Pair<Float, Float>>() }
+
+    val selectedIndex = engines.indexOf(selectedEngine).coerceAtLeast(0)
+    val selectedBounds = tabBounds[selectedEngine]
+
+    val dragFraction = if (maxSwipeDragPx > 0f) {
+        (swipeDragOffsetPx / maxSwipeDragPx).coerceIn(-1f, 1f)
+    } else {
+        0f
+    }
+
+    // Physical drag direction -> neighbor in exact same screen direction
+    val visualDirectionSign = when {
+        dragFraction > 0.005f -> 1
+        dragFraction < -0.005f -> -1
+        else -> 0
+    }
+    val neighborEngine = if (visualDirectionSign != 0) {
+        val indexDelta = if (layoutDirection == LayoutDirection.Rtl) -visualDirectionSign else visualDirectionSign
+        engines.getOrNull(selectedIndex + indexDelta)
+    } else {
+        null
+    }
+    val neighborBounds = neighborEngine?.let { tabBounds[it] }
+
+    val (rawTargetX, rawTargetWidth) = if (selectedBounds != null) {
+        val (curX, curW) = selectedBounds
+        if (neighborBounds != null && dragFraction != 0f) {
+            val t = abs(dragFraction).coerceIn(0f, 1f)
+            val targetX = curX + (neighborBounds.first - curX) * t
+            val targetW = curW + (neighborBounds.second - curW) * t
+            targetX to targetW
+        } else if (dragFraction != 0f) {
+            // Edge bounce strictly clamped inside strip bounds
+            val edgeNudge = dragFraction * (curW * 0.14f)
+            (curX + edgeNudge) to curW
+        } else {
+            curX to curW
+        }
+    } else {
+        0f to 0f
+    }
+
+    val maxX = (stripWidthPx - rawTargetWidth).coerceAtLeast(0f)
+    val clampedTargetX = rawTargetX.coerceIn(0f, maxX)
+
+    val isDragging = abs(swipeDragOffsetPx) > 1f
+    val animatedX by animateFloatAsState(
+        targetValue = clampedTargetX,
+        animationSpec = if (isDragging) tween(durationMillis = 16) else spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "glass_bubble_x"
+    )
+    val animatedW by animateFloatAsState(
+        targetValue = rawTargetWidth,
+        animationSpec = if (isDragging) tween(durationMillis = 16) else spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "glass_bubble_w"
+    )
+    val density = LocalDensity.current
+    val finalBubbleX = animatedX.coerceIn(0f, (stripWidthPx - animatedW).coerceAtLeast(0f))
+    val activeAccentColor = if (neighborEngine != null && abs(dragFraction) > 0.55f) {
+        neighborEngine.stageColor
+    } else {
+        selectedEngine.stageColor
+    }
+
+    Surface(
+        color = palette.surface2.copy(alpha = 0.88f),
+        shape = RoundedCornerShape(50.dp),
+        border = BorderStroke(1.dp, palette.outlineSecondary),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AiEngine.selectableEngines.forEach { engine ->
-            val isSelected = engine == selectedEngine
-            val containerColor = if (isSelected) {
-                engine.stageColor
-            } else {
-                palette.surface2
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(50.dp))
+            .onGloballyPositioned { coords ->
+                stripWidthPx = coords.size.width.toFloat()
             }
-            val contentColor = if (isSelected) {
-                if (engine == AiEngine.GEMINI) NavyText else Color.White
-            } else {
-                palette.textSecondary
+            .testTag("engine_switcher_bar")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(50.dp))
+        ) {
+            // Sliding frosted glass bubble clipped and clamped inside the bar
+            if (animatedW > 4f) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(finalBubbleX.roundToInt(), 0) }
+                        .width(with(density) { animatedW.toDp() })
+                        .height(44.dp)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(50.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    activeAccentColor.copy(alpha = 0.34f),
+                                    activeAccentColor.copy(alpha = 0.18f)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.25.dp,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.55f),
+                                    activeAccentColor.copy(alpha = 0.72f)
+                                )
+                            ),
+                            shape = RoundedCornerShape(50.dp)
+                        )
+                        .testTag("engine_glass_bubble")
+                )
             }
 
-            Surface(
-                color = containerColor,
-                contentColor = contentColor,
-                shape = RoundedCornerShape(50.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (isSelected) engine.stageColor else palette.outlineSecondary
-                ),
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 38.dp)
-                    .clip(RoundedCornerShape(50.dp))
-                    .clickable {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onEngineSelected(engine)
-                    }
-                    .testTag("engine_tab_${engine.id}")
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .padding(horizontal = 3.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (engine == AiEngine.GROUP) {
-                        Icon(
-                            imageVector = Icons.Outlined.Groups,
-                            contentDescription = null,
-                            tint = contentColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (isSelected) contentColor else engine.stageColor)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                engines.forEach { engine ->
+                    val isSelected = engine == selectedEngine
+                    val contentColor = if (isSelected) Color.White else palette.textSecondary
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(50.dp))
+                            .onGloballyPositioned { coords ->
+                                tabBounds[engine] = coords.positionInParent().x to coords.size.width.toFloat()
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onEngineSelected(engine)
+                            }
+                            .testTag("engine_tab_${engine.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (engine == AiEngine.GROUP) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Groups,
+                                    contentDescription = null,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) Color.White else engine.stageColor)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                            }
+                            Text(
+                                text = if (engine == AiEngine.GROUP) "جماعي" else engine.displayName,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 10.sp
+                                ),
+                                color = contentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Text(
-                        text = if (engine == AiEngine.GROUP) "جماعي" else engine.displayName,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 11.5.sp
-                        ),
-                        maxLines = 1
-                    )
                 }
             }
         }
@@ -250,23 +387,27 @@ fun GroupChatControlPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     AiEngine.individualEngines.forEach { engine ->
                         OutlinedButton(
                             onClick = { onAskEngineDirectly(engine) },
                             enabled = !isStreaming,
-                            border = BorderStroke(1.dp, engine.stageColor.copy(alpha = 0.6f)),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, engine.stageColor.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 32.dp)
+                                .heightIn(min = 40.dp)
+                                .testTag("group_rect_${engine.id}")
                         ) {
                             Text(
-                                text = "اسأل ${engine.displayName}",
-                                fontSize = 10.sp,
-                                maxLines = 1
+                                text = "اسأل\n${engine.displayName}",
+                                fontSize = 9.5.sp,
+                                lineHeight = 12.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2
                             )
                         }
                     }
@@ -317,7 +458,7 @@ fun GroupChatControlPanel(
                 // Honesty disclaimer info
                 AnimatedVisibility(visible = showHonestyInfo) {
                     Text(
-                        text = "توضيح: Nano in Muse لا يملك API عاماً وليس في المجموعة حرفياً — شخصية MIDO AI تستضيف المحادثة والمحركات الثلاثة (Gemini، Groq، OpenRouter) تتناوب الردود.",
+                        text = "توضيح: Nano in Muse لا يملك API عاماً وليس في المجموعة حرفياً — شخصية MIDO AI تستضيف المحادثة والمحركات الأربعة (Gemini، Groq، OpenRouter، Nemotron) تتناوب الردود.",
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = palette.textSecondary,
                             fontSize = 11.sp
@@ -455,6 +596,7 @@ private fun AssistantMessageBubble(
         AiEngine.GEMINI -> BrandBlue
         AiEngine.GROQ -> Color(0xFFF05138)
         AiEngine.OPENROUTER -> Color(0xFF818CF8)
+        AiEngine.NVIDIA_NEMOTRON -> Color(0xFF76B900)
         AiEngine.GROUP -> Color(0xFF6366F1)
     }
 
@@ -704,7 +846,7 @@ fun EmptyChatState(
             )
             Text(
                 text = if (engine == AiEngine.GROUP) {
-                    "نمط المحادثة الجماعية: Gemini و Groq و OpenRouter يتناوبون الردود."
+                    "نمط المحادثة الجماعية: Gemini و Groq و OpenRouter و Nemotron يتناوبون الردود."
                 } else {
                     "مساعدك البرمجي والذكي باللغة العربية. اختر الأسلوب وابدأ المحادثة."
                 },

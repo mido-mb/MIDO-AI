@@ -22,6 +22,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,8 +67,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -127,10 +130,16 @@ fun CharacterStage(
     isVoiceListening: Boolean = false,
     voiceRms: Float = 0f,
     tapReactionText: String? = null,
-    shareGreetingText: String? = null
+    shareGreetingText: String? = null,
+    swipeOffsetPx: Float = 0f,
+    onSwipeOffsetChanged: (Float) -> Unit = {},
+    onSwipeRelease: (Float) -> Unit = {},
+    showTopControls: Boolean = true
 ) {
     val palette = LocalMidoPalette.current
     val view = LocalView.current
+    val density = LocalDensity.current
+    val maxDragPx = with(density) { 140.dp.toPx() }
 
     // Animated Stage Accent Color per engine (crossfades smoothly on switch)
     val animatedStageColor = animateColorAsState(
@@ -304,13 +313,37 @@ fun CharacterStage(
             }
         }
 
-        // Character portrait stays anchored to the bottom of the stage.
+        // Character portrait stays anchored flush to the bottom of the stage and tracks finger swipe identically.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxHeight()
-                .padding(top = 18.dp)
                 .aspectRatio(1f)
+                .pointerInput(reduceMotion) {
+                    var cumulativeDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            cumulativeDrag = 0f
+                        },
+                        onDragEnd = {
+                            val releaseValue = cumulativeDrag
+                            cumulativeDrag = 0f
+                            onSwipeRelease(releaseValue)
+                        },
+                        onDragCancel = {
+                            cumulativeDrag = 0f
+                            onSwipeOffsetChanged(0f)
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            cumulativeDrag = (cumulativeDrag + dragAmount).coerceIn(-maxDragPx, maxDragPx)
+                            onSwipeOffsetChanged(cumulativeDrag)
+                        }
+                    )
+                }
+                .graphicsLayer {
+                    translationX = swipeOffsetPx
+                }
                 .testTag("character_stage_tap_area")
                 .semantics {
                     contentDescription = characterDescription
@@ -329,8 +362,7 @@ fun CharacterStage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .fillMaxHeight()
-                        .padding(top = 30.dp),
+                        .fillMaxHeight(),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
@@ -365,15 +397,15 @@ fun CharacterStage(
                             Image(
                                 painter = painterResource(id = engineExpressionDrawable(stageEngine, expression)),
                                 contentDescription = "${stageEngine.displayName} character",
+                                alignment = Alignment.BottomCenter,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
                                         val active = stageEngine == activeSpeakingEngine
-                                        val focusScale = if (active && isStreamingTalking) 1.08f else 1f
+                                        val focusScale = if (active && isStreamingTalking) 1.06f else 1f
                                         scaleX = breathScaleX.value * tapBounceScale.value * focusScale
                                         scaleY = breathScaleY.value * tapBounceScale.value * focusScale
-                                        translationY = if (active && isStreamingTalking) -12.dp.toPx() else 0f
                                         alpha = if (active) 1f else 0.72f
                                         rotationZ = launchWaveRotation.value
                                         transformOrigin = TransformOrigin(0.5f, 1f)
@@ -407,6 +439,7 @@ fun CharacterStage(
                 Image(
                     painter = painterResource(id = engineExpressionDrawable(eng, expr)),
                     contentDescription = characterDescription,
+                    alignment = Alignment.BottomCenter,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -496,34 +529,14 @@ fun CharacterStage(
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = if (showTopControls) Arrangement.SpaceBetween else Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onOpenHistory,
-                    modifier = Modifier.testTag("history_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Menu,
-                            contentDescription = stringResource(R.string.cd_open_history),
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                if (showNewChatAction) {
+            if (showTopControls) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = onNewChat,
-                        modifier = Modifier.testTag("new_chat_button")
+                        onClick = onOpenHistory,
+                        modifier = Modifier.testTag("history_button")
                     ) {
                         Box(
                             modifier = Modifier
@@ -533,11 +546,33 @@ fun CharacterStage(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.AddComment,
-                                contentDescription = stringResource(R.string.cd_new_chat),
+                                imageVector = Icons.Outlined.Menu,
+                                contentDescription = stringResource(R.string.cd_open_history),
                                 tint = Color.White,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(20.dp)
                             )
+                        }
+                    }
+
+                    if (showNewChatAction) {
+                        IconButton(
+                            onClick = onNewChat,
+                            modifier = Modifier.testTag("new_chat_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AddComment,
+                                    contentDescription = stringResource(R.string.cd_new_chat),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -572,23 +607,25 @@ fun CharacterStage(
                 }
             }
 
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("settings_button")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
+            if (showTopControls) {
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("settings_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = stringResource(R.string.cd_open_settings),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.cd_open_settings),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -625,6 +662,15 @@ private fun engineExpressionDrawable(engine: AiEngine, expression: CharacterExpr
             CharacterExpression.TALKING -> R.drawable.char_openrouter_talking
             CharacterExpression.WAITING -> R.drawable.char_openrouter_waiting
             CharacterExpression.ERROR -> R.drawable.char_openrouter_error
+        }
+        AiEngine.NVIDIA_NEMOTRON -> when (expression) {
+            CharacterExpression.HAPPY -> R.drawable.char_nemotron_happy
+            CharacterExpression.IDLE -> R.drawable.char_nemotron_idle
+            CharacterExpression.BLINK -> R.drawable.char_nemotron_blink
+            CharacterExpression.THINKING -> R.drawable.char_nemotron_thinking
+            CharacterExpression.TALKING -> R.drawable.char_nemotron_talking
+            CharacterExpression.WAITING -> R.drawable.char_nemotron_waiting
+            CharacterExpression.ERROR -> R.drawable.char_nemotron_error
         }
         AiEngine.GROUP -> R.drawable.char_gemini_idle
     }

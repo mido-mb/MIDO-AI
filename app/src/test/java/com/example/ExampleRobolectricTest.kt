@@ -34,17 +34,27 @@ class ExampleRobolectricTest {
         assertTrue(context.resources.getDrawable(R.drawable.char_groq_talking, null) != null)
         assertTrue(context.resources.getDrawable(R.drawable.char_openrouter_happy, null) != null)
         assertTrue(context.resources.getDrawable(R.drawable.char_openrouter_error, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_nemotron_idle, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.char_nemotron_happy, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.img_launcher_char, null) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.splash_screen, null) != null)
+        assertEquals(4, AiEngine.individualEngines.size)
+        assertEquals(AiEngine.NVIDIA_NEMOTRON, AiEngine.individualEngines[3])
+        assertEquals(listOf(AiEngine.GEMINI, AiEngine.GROQ, AiEngine.OPENROUTER), AiEngine.keyEntryEngines)
     }
 
     @Test
-    fun `secure preferences stores encrypted keys for all 3 engines and stage size`() {
+    fun `secure preferences stores encrypted keys for all engines including nemotron and stage size`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("mido_secure_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("mido_settings_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         val fakeCipher = object : KeyCipher {
             override fun encrypt(plainText: String): String = "ENC:${plainText.reversed()}"
             override fun decrypt(cipherText: String): String = cipherText.removePrefix("ENC:").reversed()
             override fun deleteKey() {}
         }
         val prefs = SecurePreferences(context, fakeCipher)
+        assertFalse(prefs.hasCompletedOnboarding.value)
 
         // Default stage ratio is 50%
         assertEquals(0.50f, prefs.stageSizeRatio.value, 0.01f)
@@ -63,16 +73,24 @@ class ExampleRobolectricTest {
         assertTrue(prefs.hasKeyForEngine(AiEngine.GROQ))
         assertEquals(groqKey, prefs.getApiKey(AiEngine.GROQ))
 
-        // OpenRouter key
+        // OpenRouter key is shared seamlessly with Nemotron
         val openRouterKey = "sk-or-v1-OpenRouter789"
         prefs.saveApiKey(AiEngine.OPENROUTER, openRouterKey)
         assertTrue(prefs.hasKeyForEngine(AiEngine.OPENROUTER))
+        assertTrue(prefs.hasKeyForEngine(AiEngine.NVIDIA_NEMOTRON))
         assertEquals(openRouterKey, prefs.getApiKey(AiEngine.OPENROUTER))
+        assertEquals(openRouterKey, prefs.getApiKey(AiEngine.NVIDIA_NEMOTRON))
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b:free", prefs.getModelForEngine(AiEngine.NVIDIA_NEMOTRON))
 
         // Verify plain text is not stored in raw shared prefs
         val rawStored = context.getSharedPreferences("mido_secure_prefs", Context.MODE_PRIVATE)
             .getString("enc_key_gemini", null)
         assertNotEquals(geminiKey, rawStored)
+
+        // Onboarding persists across new SecurePreferences instances once completed or keyed
+        prefs.setOnboardingCompleted(true)
+        assertTrue(prefs.hasCompletedOnboarding.value)
+        assertTrue(SecurePreferences(context, fakeCipher).hasCompletedOnboarding.value)
 
         // Test clear
         prefs.clearApiKey(AiEngine.GEMINI)

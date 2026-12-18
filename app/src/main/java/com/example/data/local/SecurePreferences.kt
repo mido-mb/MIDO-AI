@@ -142,6 +142,11 @@ class SecurePreferences(
     )
     val openRouterModel: StateFlow<String> = _openRouterModel.asStateFlow()
 
+    private val _nemotronModel = MutableStateFlow(
+        settingsPrefs.getString(KEY_NEMOTRON_MODEL, AiEngine.NVIDIA_NEMOTRON.defaultModel) ?: AiEngine.NVIDIA_NEMOTRON.defaultModel
+    )
+    val nemotronModel: StateFlow<String> = _nemotronModel.asStateFlow()
+
     private val _hasGeminiKey = MutableStateFlow(loadApiKeyInternal(AiEngine.GEMINI) != null)
     val hasGeminiKey: StateFlow<Boolean> = _hasGeminiKey.asStateFlow()
 
@@ -213,6 +218,10 @@ class SecurePreferences(
                 _openRouterModel.value = modelId
                 settingsPrefs.edit().putString(KEY_OPENROUTER_MODEL, modelId).apply()
             }
+            AiEngine.NVIDIA_NEMOTRON -> {
+                _nemotronModel.value = modelId
+                settingsPrefs.edit().putString(KEY_NEMOTRON_MODEL, modelId).apply()
+            }
             AiEngine.GROUP -> {}
         }
     }
@@ -222,28 +231,31 @@ class SecurePreferences(
             AiEngine.GEMINI -> _geminiModel.value
             AiEngine.GROQ -> _groqModel.value
             AiEngine.OPENROUTER -> _openRouterModel.value
+            AiEngine.NVIDIA_NEMOTRON -> _nemotronModel.value
             AiEngine.GROUP -> AiEngine.GEMINI.defaultModel
         }
     }
 
     fun saveApiKey(engine: AiEngine, apiKey: String) {
+        val owner = keyOwner(engine)
         val trimmed = apiKey.trim()
         if (trimmed.isEmpty()) {
-            clearApiKey(engine)
+            clearApiKey(owner)
             return
         }
         val encrypted = keyCipher.encrypt(trimmed)
-        securePrefs.edit().putString(engineKeyPref(engine), encrypted).apply()
-        updateKeyFlow(engine, true)
+        securePrefs.edit().putString(engineKeyPref(owner), encrypted).apply()
+        updateKeyFlow(owner, true)
     }
 
     fun clearApiKey(engine: AiEngine) {
-        securePrefs.edit().remove(engineKeyPref(engine)).apply()
-        updateKeyFlow(engine, false)
+        val owner = keyOwner(engine)
+        securePrefs.edit().remove(engineKeyPref(owner)).apply()
+        updateKeyFlow(owner, false)
     }
 
     fun getApiKey(engine: AiEngine): String? {
-        return loadApiKeyInternal(engine)
+        return loadApiKeyInternal(keyOwner(engine))
     }
 
     fun getMaskedKey(engine: AiEngine): String? {
@@ -255,7 +267,7 @@ class SecurePreferences(
         return when (engine) {
             AiEngine.GEMINI -> _hasGeminiKey.value
             AiEngine.GROQ -> _hasGroqKey.value
-            AiEngine.OPENROUTER -> _hasOpenRouterKey.value
+            AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> _hasOpenRouterKey.value
             AiEngine.GROUP -> true // Group checks individual engine keys dynamically
         }
     }
@@ -289,6 +301,7 @@ class SecurePreferences(
         _geminiModel.value = AiEngine.GEMINI.defaultModel
         _groqModel.value = AiEngine.GROQ.defaultModel
         _openRouterModel.value = AiEngine.OPENROUTER.defaultModel
+        _nemotronModel.value = AiEngine.NVIDIA_NEMOTRON.defaultModel
         _hasGeminiKey.value = false
         _hasGroqKey.value = false
         _hasOpenRouterKey.value = false
@@ -299,22 +312,27 @@ class SecurePreferences(
         _reduceMotionSetting.value = false
     }
 
+    fun keyOwner(engine: AiEngine): AiEngine = when (engine) {
+        AiEngine.NVIDIA_NEMOTRON -> AiEngine.OPENROUTER
+        else -> engine
+    }
+
     private fun loadApiKeyInternal(engine: AiEngine): String? {
-        val encrypted = securePrefs.getString(engineKeyPref(engine), null) ?: return null
+        val encrypted = securePrefs.getString(engineKeyPref(keyOwner(engine)), null) ?: return null
         return runCatching { keyCipher.decrypt(encrypted) }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
     }
 
     private fun engineKeyPref(engine: AiEngine): String {
-        return "enc_key_${engine.id}"
+        return "enc_key_${keyOwner(engine).id}"
     }
 
     private fun updateKeyFlow(engine: AiEngine, hasKey: Boolean) {
-        when (engine) {
+        when (keyOwner(engine)) {
             AiEngine.GEMINI -> _hasGeminiKey.value = hasKey
             AiEngine.GROQ -> _hasGroqKey.value = hasKey
-            AiEngine.OPENROUTER -> _hasOpenRouterKey.value = hasKey
+            AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> _hasOpenRouterKey.value = hasKey
             AiEngine.GROUP -> {}
         }
     }
@@ -370,6 +388,7 @@ class SecurePreferences(
         private const val KEY_GEMINI_MODEL = "model_gemini"
         private const val KEY_GROQ_MODEL = "model_groq"
         private const val KEY_OPENROUTER_MODEL = "model_openrouter"
+        private const val KEY_NEMOTRON_MODEL = "model_nemotron"
         private const val KEY_TOKEN_DATE = "daily_token_date"
         private const val KEY_TOKEN_COUNT = "daily_token_count"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"

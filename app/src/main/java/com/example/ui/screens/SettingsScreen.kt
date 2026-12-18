@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Token
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -79,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AiEngine
+import com.example.data.update.UpdateUiState
 import com.example.ui.ChatViewModel
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -92,7 +94,8 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     viewModel: ChatViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenUpdates: () -> Unit = {}
 ) {
     val palette = LocalMidoPalette.current
     val context = LocalContext.current
@@ -101,6 +104,7 @@ fun SettingsScreen(
 
     val stageSizeRatio by viewModel.stageSizeRatio.collectAsStateWithLifecycle()
     val dailyTokens by viewModel.dailyTokens.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     var showClearDialog by remember { mutableStateOf(false) }
 
@@ -210,8 +214,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // 2. Engine API Keys: Gemini, Groq, OpenRouter
-                AiEngine.entries.forEach { engine ->
+                // 2. Engine API Keys: Gemini, Groq, OpenRouter (Nemotron uses OpenRouter key)
+                AiEngine.keyEntryEngines.forEach { engine ->
                     EngineKeyConfigCard(
                         engine = engine,
                         viewModel = viewModel,
@@ -258,7 +262,82 @@ fun SettingsScreen(
                     }
                 }
 
-                // 4. Data and Privacy
+                // 4. App Updates
+                SettingsSectionCard(
+                    title = "تحديثات التطبيق",
+                    icon = Icons.Outlined.SystemUpdate
+                ) {
+                    val currentVersionName = remember { viewModel.updateManager.getCurrentVersionName() }
+                    val currentVersionCode = remember { viewModel.updateManager.getCurrentVersionCode() }
+
+                    Text(
+                        text = "الإصدار الحالي: \u2066v$currentVersionName ($currentVersionCode)\u2069",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        modifier = Modifier.testTag("settings_current_version_text")
+                    )
+
+                    val statusMessage = when (val state = updateState) {
+                        is UpdateUiState.Checking -> "جاري التحقق من توفر تحديث جديد..."
+                        is UpdateUiState.UpToDate -> "أنت تستخدم أحدث إصدار حالياً."
+                        is UpdateUiState.UpdateAvailable -> "يتوفر تحديث جديد: \u2066v${state.info.versionName} (${state.info.versionCode})\u2069"
+                        is UpdateUiState.Downloading -> "جاري تحميل التحديث (${state.progressPercent}%)..."
+                        is UpdateUiState.DownloadReady -> "التحديث جاهز للتثبيت."
+                        is UpdateUiState.Error -> state.message
+                        UpdateUiState.Idle -> null
+                    }
+
+                    if (!statusMessage.isNullOrBlank()) {
+                        Text(
+                            text = statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (updateState is UpdateUiState.UpdateAvailable || updateState is UpdateUiState.DownloadReady) {
+                                BrandBlue
+                            } else if (updateState is UpdateUiState.Error) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                palette.textSecondary
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.checkForUpdates() },
+                            enabled = updateState !is UpdateUiState.Checking && updateState !is UpdateUiState.Downloading,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandBlue,
+                                contentColor = NavyText
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .testTag("settings_check_updates_button")
+                        ) {
+                            Text("التحقق من التحديثات")
+                        }
+
+                        if (updateState is UpdateUiState.UpdateAvailable ||
+                            updateState is UpdateUiState.Downloading ||
+                            updateState is UpdateUiState.DownloadReady
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenUpdates,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .testTag("settings_open_update_screen_button")
+                            ) {
+                                Text("عرض التحديث")
+                            }
+                        }
+                    }
+                }
+
+                // 5. Data and Privacy
                 SettingsSectionCard(
                     title = "البيانات والخصوصية",
                     icon = Icons.Outlined.DeleteForever
@@ -365,8 +444,16 @@ private fun EngineKeyConfigCard(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
-    val hasKey = viewModel.securePreferences.hasKeyForEngine(engine)
-    val maskedKey = viewModel.securePreferences.getMaskedKey(engine)
+    val hasGeminiKey by viewModel.securePreferences.hasGeminiKey.collectAsStateWithLifecycle()
+    val hasGroqKey by viewModel.securePreferences.hasGroqKey.collectAsStateWithLifecycle()
+    val hasOpenRouterKey by viewModel.securePreferences.hasOpenRouterKey.collectAsStateWithLifecycle()
+    val hasKey = when (engine) {
+        AiEngine.GEMINI -> hasGeminiKey
+        AiEngine.GROQ -> hasGroqKey
+        AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> hasOpenRouterKey
+        AiEngine.GROUP -> false
+    }
+    val maskedKey = remember(hasKey, engine) { viewModel.securePreferences.getMaskedKey(engine) }
     val currentModel = viewModel.securePreferences.getModelForEngine(engine)
 
     var inputKey by remember { mutableStateOf("") }
@@ -379,6 +466,13 @@ private fun EngineKeyConfigCard(
         title = "محرك ${engine.displayName}",
         icon = Icons.Outlined.Key
     ) {
+        if (engine == AiEngine.OPENROUTER) {
+            Text(
+                text = "يشغّل أيضاً محرك Nemotron (الرابع) تلقائياً بنفس مفتاح OpenRouter دون الحاجة لمفتاح منفصل.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AiEngine.NVIDIA_NEMOTRON.stageColor
+            )
+        }
         // Link to free key console
         Surface(
             color = palette.surface2,
@@ -547,7 +641,7 @@ private fun EngineKeyConfigCard(
                     isTesting = true
                     testStatus = "جاري اختبار الاتصال..."
                     scope.launch {
-                        val res = viewModel.testConnection(engine)
+                        val res = viewModel.testConnection(engine, inputKey)
                         isTesting = false
                         testStatus = res.getOrElse { "فشل الاتصال: ${it.localizedMessage}" }
                     }

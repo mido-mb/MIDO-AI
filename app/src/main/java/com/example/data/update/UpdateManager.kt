@@ -2,6 +2,8 @@ package com.example.data.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +16,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class UpdateInfo(
@@ -21,7 +24,8 @@ data class UpdateInfo(
     val versionName: String,
     val apkUrl: String,
     val changelog: String,
-    val mandatory: Boolean = false
+    val mandatory: Boolean = false,
+    val apkSha256: String = ""
 )
 
 sealed class UpdateUiState {
@@ -30,7 +34,12 @@ sealed class UpdateUiState {
     data class UpdateAvailable(val info: UpdateInfo) : UpdateUiState()
     object UpToDate : UpdateUiState()
     data class Error(val message: String) : UpdateUiState()
-    data class Downloading(val progressPercent: Int, val bytesDownloaded: Long, val totalBytes: Long) : UpdateUiState()
+    data class Downloading(
+        val progressPercent: Int,
+        val bytesDownloaded: Long,
+        val totalBytes: Long,
+        val info: UpdateInfo? = null
+    ) : UpdateUiState()
     data class DownloadReady(val apkFile: File, val info: UpdateInfo) : UpdateUiState()
 }
 
@@ -50,12 +59,7 @@ class UpdateManager(private val context: Context) {
 
     fun getCurrentVersionCode(): Int {
         return runCatching {
-            val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(context.packageName, 0)
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(context.packageName, 0)
-            }
+            val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 packageInfo.longVersionCode.toInt()
             } else {
@@ -68,8 +72,8 @@ class UpdateManager(private val context: Context) {
     fun getCurrentVersionName(): String {
         return runCatching {
             val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            packageInfo.versionName ?: "1.0.0"
-        }.getOrDefault("1.0.0")
+            packageInfo.versionName ?: "1.0"
+        }.getOrDefault("1.0")
     }
 
     suspend fun checkForUpdates(isManualCheck: Boolean = false) = withContext(Dispatchers.IO) {
@@ -104,26 +108,33 @@ class UpdateManager(private val context: Context) {
             val json = JSONObject(bodyString)
             val serverCode = json.getInt("versionCode")
             val serverName = json.optString("versionName", "")
-            val apkUrl = json.getString("apkUrl")
+            val apkUrl = json.getString("apkUrl").trim()
             val changelog = json.optString("changelog", "تحسينات عامة وإصلاحات في الأداء.")
             val mandatory = json.optBoolean("mandatory", false)
+            val apkSha256 = json.optString("apkSha256", "").trim().lowercase()
+
+            if (!apkUrl.startsWith("https://")) {
+                if (isManualCheck) {
+                    _uiState.value = UpdateUiState.Error("رابط التحديث غير آمن.")
+                }
+                return@withContext
+            }
 
             val currentCode = getCurrentVersionCode()
             if (serverCode > currentCode) {
                 val info = UpdateInfo(
                     versionCode = serverCode,
-                    versionName = serverName,
+                    versionName = serverName.ifBlank { serverCode.toString() },
                     apkUrl = apkUrl,
                     changelog = changelog,
-                    mandatory = mandatory
+                    mandatory = mandatory,
+                    apkSha256 = apkSha256
                 )
                 _uiState.value = UpdateUiState.UpdateAvailable(info)
-            } else {
-                if (isManualCheck) {
-                    _uiState.value = UpdateUiState.UpToDate
-                }
+            } else if (isManualCheck) {
+                _uiState.value = UpdateUiState.UpToDate
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             if (isManualCheck) {
                 _uiState.value = UpdateUiState.Error("تعذر الاتصال بخادم التحديثات. تحقق من اتصال الإنترنت.")
             }
@@ -131,7 +142,16 @@ class UpdateManager(private val context: Context) {
     }
 
     suspend fun downloadAndInstallApk(info: UpdateInfo) = withContext(Dispatchers.IO) {
-        _uiState.value = UpdateUiState.Downloading(progressPercent = 0, bytesDownloaded = 0, totalBytes = 0)
+        if (!info.apkUrl.startsWith("https://")) {
+            _uiState.value = UpdateUiState.Error("رابط ملف التحديث غير صالح.")
+            return@withContext
+        }
+        _uiState.value = UpdateUiState.Downloading(
+            progressPercent = 0,
+            bytesDownloaded = 0,
+            totalBytes = 0,
+            info = info
+        )
         try {
             val request = Request.Builder().url(info.apkUrl).build()
             val response = httpClient.newCall(request).execute()
@@ -148,6 +168,7 @@ class UpdateManager(private val context: Context) {
             val totalBytes = body.contentLength()
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val apkFile = File(updatesDir, "mido_ai_v${info.versionCode}.apk")
+            val digest = MessageDigest.getInstance("SHA-256")
 
             body.byteStream().use { input ->
                 FileOutputStream(apkFile).use { output ->
@@ -157,6 +178,7 @@ class UpdateManager(private val context: Context) {
 
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         output.write(buffer, 0, bytesRead)
+                        digest.update(buffer, 0, bytesRead)
                         totalDownloaded += bytesRead
 
                         val progress = if (totalBytes > 0) {
@@ -168,7 +190,8 @@ class UpdateManager(private val context: Context) {
                         _uiState.value = UpdateUiState.Downloading(
                             progressPercent = progress,
                             bytesDownloaded = totalDownloaded,
-                            totalBytes = totalBytes
+                            totalBytes = totalBytes,
+                            info = info
                         )
                     }
                     output.flush()
@@ -176,7 +199,23 @@ class UpdateManager(private val context: Context) {
             }
 
             if (!apkFile.exists() || apkFile.length() <= 0) {
+                apkFile.delete()
                 _uiState.value = UpdateUiState.Error("الملف المحمل غير صالح.")
+                return@withContext
+            }
+
+            if (info.apkSha256.isNotBlank()) {
+                val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualHash.equals(info.apkSha256, ignoreCase = true)) {
+                    apkFile.delete()
+                    _uiState.value = UpdateUiState.Error("فشل التحقق من بصمة ملف التحديث (SHA-256).")
+                    return@withContext
+                }
+            }
+
+            if (!hasMatchingSigningCertificate(apkFile)) {
+                apkFile.delete()
+                _uiState.value = UpdateUiState.Error("توقيع ملف التحديث لا يطابق التطبيق المثبت.")
                 return@withContext
             }
 
@@ -185,6 +224,52 @@ class UpdateManager(private val context: Context) {
         } catch (e: Exception) {
             _uiState.value = UpdateUiState.Error("حدث خطأ أثناء تحميل التحديث: ${e.localizedMessage ?: "خطأ غير متوقع"}")
         }
+    }
+
+    private fun hasMatchingSigningCertificate(apkFile: File): Boolean {
+        return runCatching {
+            val installedHashes = installedSignatureHashes()
+            if (installedHashes.isEmpty()) return false
+            val archiveHashes = archiveSignatureHashes(apkFile)
+            archiveHashes.isNotEmpty() && archiveHashes == installedHashes
+        }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedSignatureHashes(): Set<String> {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val pkgInfo = context.packageManager.getPackageInfo(context.packageName, flags)
+        return extractSignatureHashes(pkgInfo)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun archiveSignatureHashes(apkFile: File): Set<String> {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val pkgInfo = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            ?: return emptySet()
+        return extractSignatureHashes(pkgInfo)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignatureHashes(info: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            info.signatures
+        } ?: return emptySet()
+        val digest = MessageDigest.getInstance("SHA-256")
+        return signatures.map { sig ->
+            digest.reset()
+            digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     fun installApk(apkFile: File) {
