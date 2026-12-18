@@ -38,14 +38,14 @@ enum class AiEngine(
         keyConsoleUrl = "https://openrouter.ai/keys",
         keyConsoleName = "openrouter.ai/keys"
     ),
-    NVIDIA_NEMOTRON(
-        id = "nemotron",
-        displayName = "Nemotron",
-        arabicBadge = "Nemotron",
-        stageColor = Color(0xFF76B900), // NVIDIA Green
-        defaultModel = "nvidia/nemotron-3-ultra-550b-a55b:free",
-        keyConsoleUrl = "https://openrouter.ai/keys",
-        keyConsoleName = "openrouter.ai/keys"
+    MISTRAL(
+        id = "mistral",
+        displayName = "Mistral",
+        arabicBadge = "Mistral",
+        stageColor = Color(0xFFFF7000), // Mistral Orange
+        defaultModel = "mistral-small-latest",
+        keyConsoleUrl = "https://console.mistral.ai/api-keys",
+        keyConsoleName = "console.mistral.ai"
     ),
     GROUP(
         id = "group",
@@ -61,11 +61,89 @@ enum class AiEngine(
 
     companion object {
         fun fromId(id: String?): AiEngine {
+            if (id.equals("nemotron", ignoreCase = true)) return MISTRAL
             return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: GEMINI
         }
         val selectableEngines: List<AiEngine> get() = entries.toList()
-        val individualEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER, NVIDIA_NEMOTRON)
-        val keyEntryEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER)
+        val individualEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER, MISTRAL)
+        val keyEntryEngines: List<AiEngine> get() = listOf(GEMINI, GROQ, OPENROUTER, MISTRAL)
+    }
+}
+
+enum class AppThemeMode(val labelAr: String, val subtitleAr: String) {
+    NAVY(
+        labelAr = "كحلي داكن",
+        subtitleAr = "المظهر الافتراضي المريح للعين"
+    ),
+    AMOLED(
+        labelAr = "أسود AMOLED",
+        subtitleAr = "أسود عميق لتوفير البطارية"
+    ),
+    LIGHT(
+        labelAr = "فاتح",
+        subtitleAr = "واجهة ناصعة بنص كحلي واضح"
+    );
+
+    companion object {
+        fun fromName(name: String?): AppThemeMode {
+            return entries.firstOrNull { it.name == name } ?: NAVY
+        }
+    }
+}
+
+enum class AppAccentColor(
+    val labelAr: String,
+    val color: Color,
+    val softColor: Color,
+    val onAccentColor: Color
+) {
+    CYAN(
+        labelAr = "أزرق",
+        color = Color(0xFF0BB4F6),
+        softColor = Color(0xFF17B7F9),
+        onAccentColor = Color(0xFF071A2E)
+    ),
+    SKY(
+        labelAr = "سماوي",
+        color = Color(0xFF38BDF8),
+        softColor = Color(0xFF7DD3FC),
+        onAccentColor = Color(0xFF071A2E)
+    ),
+    INDIGO(
+        labelAr = "بنفسجي",
+        color = Color(0xFF818CF8),
+        softColor = Color(0xFFA5B4FC),
+        onAccentColor = Color(0xFF0F172A)
+    ),
+    EMERALD(
+        labelAr = "أخضر",
+        color = Color(0xFF10B981),
+        softColor = Color(0xFF34D399),
+        onAccentColor = Color(0xFF052E1E)
+    ),
+    AMBER(
+        labelAr = "برتقالي",
+        color = Color(0xFFF59E0B),
+        softColor = Color(0xFFFBBF24),
+        onAccentColor = Color(0xFF1F1300)
+    );
+
+    companion object {
+        fun fromName(name: String?): AppAccentColor {
+            return entries.firstOrNull { it.name == name } ?: CYAN
+        }
+    }
+}
+
+enum class AppFontScale(val labelAr: String, val scale: Float) {
+    SMALL(labelAr = "صغير", scale = 0.90f),
+    MEDIUM(labelAr = "متوسط", scale = 1.00f),
+    LARGE(labelAr = "كبير", scale = 1.12f);
+
+    companion object {
+        fun fromName(name: String?): AppFontScale {
+            return entries.firstOrNull { it.name == name } ?: MEDIUM
+        }
     }
 }
 

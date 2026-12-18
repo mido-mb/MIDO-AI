@@ -322,15 +322,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onEngineSelected(engine: AiEngine) {
         if (selectedEngine.value == engine) return
-        // Background tasks and discussions keep running when Mido moves on;
-        // their results land in the chat they belong to.
+        // Keep the active conversation, draft attachment, and next step intact so
+        // switching models lets Mido continue directly from where he was.
         securePreferences.setSelectedEngine(engine)
         _activeSpeakingEngine.value = if (engine == AiEngine.GROUP) AiEngine.GEMINI else engine
-        _currentConversationId.value = null
         _lastErrorType.value = null
-        _pendingImagePath.value = null
-        _groupRoundInfo.value = null
-        _nextStep.value = null
+        if (engine != AiEngine.GROUP) {
+            _groupRoundInfo.value = null
+        }
     }
 
     fun setStageSizeRatio(ratio: Float) {
@@ -1052,7 +1051,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 ChatRequest(
                     conversationId = convId,
                     engine = summarizerEngine,
-                    baseSystemPrompt = "أنت ${summarizerEngine.displayName}، وتلخّص النقاش اللي صار بين Gemini وGroq وOpenRouter وNemotron في هذي المحادثة الجماعية. الرسائل معلّمة باسم صاحبها: [ميدو] هو المستخدم، وكل محرك باسمو. اعطي ملخصاً واضحاً بالعربية: النقاط المتفق عليها، والخلافات اللي بقات مع اسم كل واحد وموقفو، وبعدها التوصيات العملية. ما تخترعش اتفاق ما صراش.",
+                    baseSystemPrompt = "أنت ${summarizerEngine.displayName}، وتلخّص النقاش اللي صار بين Gemini وGroq وOpenRouter وMistral في هذي المحادثة الجماعية. الرسائل معلّمة باسم صاحبها: [ميدو] هو المستخدم، وكل محرك باسمو. اعطي ملخصاً واضحاً بالعربية: النقاط المتفق عليها، والخلافات اللي بقات مع اسم كل واحد وموقفو، وبعدها التوصيات العملية. ما تخترعش اتفاق ما صراش.",
                     label = "يلخّص النقاش…",
                     failedPrompt = null,
                     failedImagePath = null,

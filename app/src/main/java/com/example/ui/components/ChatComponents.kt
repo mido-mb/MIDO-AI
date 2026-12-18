@@ -121,184 +121,65 @@ import kotlin.math.roundToInt
 fun EngineSwitcherStrip(
     selectedEngine: AiEngine,
     onEngineSelected: (AiEngine) -> Unit,
-    modifier: Modifier = Modifier,
-    swipeDragOffsetPx: Float = 0f,
-    maxSwipeDragPx: Float = 380f
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalMidoPalette.current
     val view = LocalView.current
-    val layoutDirection = LocalLayoutDirection.current
     val engines = AiEngine.selectableEngines
-
-    var innerWidthPx by remember { mutableStateOf(0f) }
-    var innerHeightPx by remember { mutableStateOf(0f) }
-    val tabBounds = remember { androidx.compose.runtime.mutableStateMapOf<AiEngine, Pair<Float, Float>>() }
-
-    val selectedIndex = engines.indexOf(selectedEngine).coerceAtLeast(0)
-    val selectedBounds = tabBounds[selectedEngine]
-
-    val dragFraction = if (maxSwipeDragPx > 0f) {
-        (swipeDragOffsetPx / maxSwipeDragPx).coerceIn(-1f, 1f)
-    } else {
-        0f
-    }
-
-    // Physical drag direction -> neighbor in exact same screen direction
-    val visualDirectionSign = when {
-        dragFraction > 0.005f -> 1
-        dragFraction < -0.005f -> -1
-        else -> 0
-    }
-    val neighborEngine = if (visualDirectionSign != 0) {
-        val indexDelta = if (layoutDirection == LayoutDirection.Rtl) -visualDirectionSign else visualDirectionSign
-        engines.getOrNull(selectedIndex + indexDelta)
-    } else {
-        null
-    }
-    val neighborBounds = neighborEngine?.let { tabBounds[it] }
-
-    val (rawTargetX, rawTargetWidth) = if (selectedBounds != null) {
-        val (curX, curW) = selectedBounds
-        if (neighborBounds != null && dragFraction != 0f) {
-            val t = abs(dragFraction).coerceIn(0f, 1f)
-            val targetX = curX + (neighborBounds.first - curX) * t
-            val targetW = curW + (neighborBounds.second - curW) * t
-            targetX to targetW
-        } else if (dragFraction != 0f) {
-            // Edge bounce strictly clamped inside strip bounds
-            val edgeNudge = dragFraction * (curW * 0.12f)
-            (curX + edgeNudge) to curW
-        } else {
-            curX to curW
-        }
-    } else {
-        0f to 0f
-    }
-
-    val maxX = (innerWidthPx - rawTargetWidth).coerceAtLeast(0f)
-    val clampedTargetX = rawTargetX.coerceIn(0f, maxX)
-
-    val isDragging = abs(swipeDragOffsetPx) > 1f
-    val animatedX by animateFloatAsState(
-        targetValue = clampedTargetX,
-        animationSpec = if (isDragging) tween(durationMillis = 16) else spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "glass_bubble_x"
-    )
-    val animatedW by animateFloatAsState(
-        targetValue = rawTargetWidth,
-        animationSpec = if (isDragging) tween(durationMillis = 16) else spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "glass_bubble_w"
-    )
-    val density = LocalDensity.current
-    val finalBubbleX = animatedX.coerceIn(0f, (innerWidthPx - animatedW).coerceAtLeast(0f))
-    val activeAccentColor = if (neighborEngine != null && abs(dragFraction) > 0.55f) {
-        neighborEngine.stageColor
-    } else {
-        selectedEngine.stageColor
-    }
-    val bubbleAccentFill = if (activeAccentColor == Color(0xFF1E293B)) {
-        Color(0xFF6366F1)
-    } else {
-        activeAccentColor
-    }
 
     Surface(
         color = palette.surface1,
-        shape = RoundedCornerShape(50.dp),
-        border = BorderStroke(1.dp, palette.outlinePrimary.copy(alpha = 0.72f)),
-        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, palette.outlinePrimary.copy(alpha = 0.65f)),
+        tonalElevation = 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(50.dp))
+            .clip(RoundedCornerShape(16.dp))
             .testTag("engine_switcher_bar")
     ) {
-        // Shared coordinate space: bubble and tabs both live directly inside this padded Box.
-        // Using absoluteOffset prevents RTL mirroring because positionInParent().x is physical LTR.
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp)
-                .heightIn(min = 40.dp)
-                .onGloballyPositioned { coords ->
-                    innerWidthPx = coords.size.width.toFloat()
-                    innerHeightPx = coords.size.height.toFloat()
-                }
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            if (animatedW > 4f && innerHeightPx > 4f) {
+            engines.forEach { engine ->
+                val isSelected = engine == selectedEngine
+                val accentColor = when (engine) {
+                    AiEngine.OPENROUTER -> if (palette.isLight) Color(0xFF4F46E5) else Color(0xFF818CF8)
+                    else -> engine.stageColor
+                }
+                val contentColor = if (isSelected) accentColor else palette.textSecondary
+                val tabWeight = when (engine) {
+                    AiEngine.OPENROUTER -> 1.32f
+                    AiEngine.MISTRAL -> 1.04f
+                    AiEngine.GEMINI -> 0.98f
+                    AiEngine.GROQ -> 0.84f
+                    AiEngine.GROUP -> 0.96f
+                }
+
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .absoluteOffset { IntOffset(finalBubbleX.roundToInt(), 0) }
-                        .width(with(density) { animatedW.toDp() })
-                        .height(with(density) { innerHeightPx.toDp() })
-                        .clip(RoundedCornerShape(50.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    bubbleAccentFill.copy(alpha = 0.42f),
-                                    bubbleAccentFill.copy(alpha = 0.24f)
-                                )
-                            )
-                        )
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.45f),
-                                    bubbleAccentFill.copy(alpha = 0.85f)
-                                )
-                            ),
-                            shape = RoundedCornerShape(50.dp)
-                        )
-                        .testTag("engine_glass_bubble")
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 40.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                engines.forEach { engine ->
-                    val isSelected = engine == selectedEngine
-                    val contentColor = if (isSelected) Color.White else palette.textSecondary
-                    val dotColor = if (engine == AiEngine.OPENROUTER) Color(0xFF818CF8) else engine.stageColor
-                    val tabWeight = when (engine) {
-                        AiEngine.OPENROUTER -> 1.35f
-                        AiEngine.NVIDIA_NEMOTRON -> 1.18f
-                        AiEngine.GEMINI -> 0.98f
-                        AiEngine.GROQ -> 0.82f
-                        AiEngine.GROUP -> 0.96f
-                    }
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(tabWeight)
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(50.dp))
-                            .onGloballyPositioned { coords ->
-                                tabBounds[engine] = coords.positionInParent().x to coords.size.width.toFloat()
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                onEngineSelected(engine)
-                            }
-                            .testTag("engine_tab_${engine.id}")
+                        .weight(tabWeight)
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) accentColor.copy(alpha = 0.14f) else Color.Transparent)
+                        .clickable {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onEngineSelected(engine)
+                        }
+                        .testTag("engine_tab_${engine.id}")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -315,7 +196,7 @@ fun EngineSwitcherStrip(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSelected) Color.White else dotColor)
+                                        .background(if (isSelected) accentColor else accentColor.copy(alpha = 0.65f))
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                             }
@@ -325,12 +206,20 @@ fun EngineSwitcherStrip(
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 10.5.sp
                                 ),
-                                color = contentColor,
+                                color = if (isSelected) palette.textPrimary else palette.textSecondary,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(if (isSelected) 22.dp else 0.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(50.dp))
+                                .background(if (isSelected) accentColor else Color.Transparent)
+                        )
                     }
                 }
             }
@@ -341,9 +230,6 @@ fun EngineSwitcherStrip(
 @Composable
 fun GroupChatControlPanel(
     roundInfo: String?,
-    // A discussion is running. Background tasks deliberately don't count
-    // here: they have their own lines and stop buttons below, and they
-    // shouldn't block a summary or another round.
     isStreaming: Boolean,
     onStopRound: () -> Unit,
     onRequestSummary: () -> Unit,
@@ -355,21 +241,22 @@ fun GroupChatControlPanel(
     onStopEngine: (AiEngine) -> Unit = {}
 ) {
     val palette = LocalMidoPalette.current
-    var showHonestyInfo by remember { mutableStateOf(false) }
+    val busyEngines = AiEngine.individualEngines.filter { engineActivities[it]?.busy == true }
+    if (!isStreaming && busyEngines.isEmpty() && roundInfo == null) return
 
-    Column(
+    Surface(
+        color = palette.surface1,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, palette.outlineSecondary),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
     ) {
-        Surface(
-            color = palette.surface2,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, palette.outlineSecondary),
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            if (isStreaming || roundInfo != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -384,10 +271,10 @@ fun GroupChatControlPanel(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF6366F1))
+                                .background(palette.stageBlue)
                         )
                         Text(
-                            text = roundInfo ?: "محادثة جماعية • تتناوب المحركات على نفس الموضوع",
+                            text = roundInfo ?: "جاري النقاش بين المحركات...",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textPrimary,
@@ -397,167 +284,59 @@ fun GroupChatControlPanel(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    IconButton(
-                        onClick = { showHonestyInfo = !showHonestyInfo }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = "توضيح",
-                            tint = palette.textSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    AiEngine.individualEngines.forEach { engine ->
-                        val busy = engineActivities[engine]?.busy == true
-                        OutlinedButton(
-                            onClick = { onAskEngineDirectly(engine) },
-                            enabled = !busy,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, engine.stageColor.copy(alpha = 0.7f)),
-                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .testTag("group_rect_${engine.id}")
-                        ) {
-                            Text(
-                                text = if (busy) {
-                                    "مشغول\n${engine.displayName}"
-                                } else {
-                                    "اسأل\n${engine.displayName}"
-                                },
-                                fontSize = 9.5.sp,
-                                lineHeight = 12.sp,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2
-                            )
-                        }
-                    }
-                }
-
-                // Who's busy doing what, with a stop that cancels only that
-                // engine. A task keeps its line here while the others discuss.
-                AiEngine.individualEngines.forEach { engine ->
-                    val activity = engineActivities[engine]
-                    if (activity != null && activity.busy) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(engine.stageColor)
-                            )
-                            Text(
-                                text = "${engine.displayName}: ${activity.label ?: "يخدم…"}",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = palette.textPrimary,
-                                    fontSize = 11.5.sp
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { onStopEngine(engine) },
-                                modifier = Modifier.testTag("stop_engine_${engine.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Stop,
-                                    contentDescription = "أوقف ${engine.displayName}",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Controls row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
                     if (isStreaming) {
-                        Button(
+                        OutlinedButton(
                             onClick = onStopRound,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
                             ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
                             shape = RoundedCornerShape(50.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 34.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 36.dp)
                         ) {
                             Icon(Icons.Outlined.Stop, null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("إيقاف الجولة", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("إيقاف", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-
-                    // One press, exactly one more round, then it stops on its
-                    // own. Nothing here loops automatically, because four
-                    // calls a round is real money on free quotas.
-                    OutlinedButton(
-                        onClick = onContinueDiscussion,
-                        enabled = canContinueDiscussion,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BrandBlue),
-                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(50.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 34.dp)
-                            .testTag("continue_discussion_button")
-                    ) {
-                        Icon(Icons.Outlined.Groups, null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("كملو النقاش", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    OutlinedButton(
-                        onClick = onRequestSummary,
-                        enabled = !isStreaming,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BrandBlue),
-                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(50.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 34.dp)
-                    ) {
-                        Icon(Icons.Outlined.Summarize, null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("ملخص متفق عليه", fontSize = 11.sp)
-                    }
                 }
+            }
 
-                // Honesty disclaimer info
-                AnimatedVisibility(visible = showHonestyInfo) {
-                    Text(
-                        text = "توضيح: Nano in Muse لا يملك API عاماً وليس في المجموعة حرفياً — شخصية MIDO AI تستضيف المحادثة والمحركات الأربعة (Gemini، Groq، OpenRouter، Nemotron) تتناوب الردود.",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = palette.textSecondary,
-                            fontSize = 11.sp
-                        ),
-                        modifier = Modifier.padding(top = 8.dp)
+            busyEngines.forEach { engine ->
+                val activity = engineActivities[engine] ?: return@forEach
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(engine.stageColor)
                     )
+                    Text(
+                        text = "${engine.displayName}: ${activity.label ?: "يخدم…"}",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = palette.textPrimary,
+                            fontSize = 11.5.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { onStopEngine(engine) },
+                        modifier = Modifier.testTag("stop_engine_${engine.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Stop,
+                            contentDescription = "أوقف ${engine.displayName}",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -614,6 +393,7 @@ private fun UserMessageBubble(
     message: MessageEntity,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalMidoPalette.current
     val shape = RoundedCornerShape(
         topStart = 20.dp,
         topEnd = 20.dp,
@@ -626,8 +406,8 @@ private fun UserMessageBubble(
         contentAlignment = Alignment.CenterStart
     ) {
         Surface(
-            color = BrandBlue,
-            contentColor = NavyText,
+            color = palette.stageBlue,
+            contentColor = palette.onPrimary,
             shape = shape,
             modifier = Modifier.widthIn(max = 320.dp)
         ) {
@@ -651,7 +431,7 @@ private fun UserMessageBubble(
                         Text(
                             text = "📎 ${attachment.extension.uppercase()}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = NavyText
+                            color = palette.onPrimary
                         )
                     }
                 }
@@ -659,7 +439,7 @@ private fun UserMessageBubble(
                     Text(
                         text = message.content,
                         style = MaterialTheme.typography.bodyLarge.copy(
-                            color = NavyText,
+                            color = palette.onPrimary,
                             fontWeight = FontWeight.Medium,
                             textDirection = TextDirection.ContentOrRtl
                         )
@@ -686,10 +466,10 @@ private fun AssistantMessageBubble(
     )
     val engine = message.engine?.let { AiEngine.fromId(it) } ?: AiEngine.GEMINI
     val engineBadgeColor = when (engine) {
-        AiEngine.GEMINI -> BrandBlue
+        AiEngine.GEMINI -> palette.stageBlue
         AiEngine.GROQ -> Color(0xFFF05138)
-        AiEngine.OPENROUTER -> Color(0xFF818CF8)
-        AiEngine.NVIDIA_NEMOTRON -> Color(0xFF76B900)
+        AiEngine.OPENROUTER -> if (palette.isLight) Color(0xFF4F46E5) else Color(0xFF818CF8)
+        AiEngine.MISTRAL -> Color(0xFFFF7000)
         AiEngine.GROUP -> Color(0xFF6366F1)
     }
 
@@ -698,7 +478,7 @@ private fun AssistantMessageBubble(
         contentAlignment = Alignment.CenterEnd
     ) {
         Surface(
-            color = NavySurface1,
+            color = palette.surface1,
             contentColor = palette.textPrimary,
             shape = shape,
             border = BorderStroke(1.dp, engineBadgeColor.copy(alpha = 0.40f)),
@@ -939,7 +719,7 @@ fun EmptyChatState(
             )
             Text(
                 text = if (engine == AiEngine.GROUP) {
-                    "نمط المحادثة الجماعية: Gemini و Groq و OpenRouter و Nemotron يتناوبون الردود."
+                    "نمط المحادثة الجماعية: Gemini و Groq و OpenRouter و Mistral يتناوبون الردود."
                 } else {
                     "مساعدك البرمجي والذكي باللغة العربية. اختر الأسلوب وابدأ المحادثة."
                 },
@@ -1499,13 +1279,13 @@ fun ChatComposer(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(if (canSend) BrandBlue else palette.surface2),
+                            .background(if (canSend) palette.stageBlue else palette.surface2),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = stringResource(R.string.cd_send_message),
-                            tint = if (canSend) NavyText else palette.textTertiary,
+                            tint = if (canSend) palette.onPrimary else palette.textTertiary,
                             modifier = Modifier.size(18.dp)
                         )
                     }

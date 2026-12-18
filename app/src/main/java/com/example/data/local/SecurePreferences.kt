@@ -5,6 +5,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.example.data.model.AiEngine
+import com.example.data.model.AppAccentColor
+import com.example.data.model.AppFontScale
+import com.example.data.model.AppThemeMode
 import com.example.data.model.LanguageDialect
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -155,10 +158,25 @@ class SecurePreferences(
     )
     val openRouterModel: StateFlow<String> = _openRouterModel.asStateFlow()
 
-    private val _nemotronModel = MutableStateFlow(
-        settingsPrefs.getString(KEY_NEMOTRON_MODEL, AiEngine.NVIDIA_NEMOTRON.defaultModel) ?: AiEngine.NVIDIA_NEMOTRON.defaultModel
+    private val _mistralModel = MutableStateFlow(
+        settingsPrefs.getString(KEY_MISTRAL_MODEL, AiEngine.MISTRAL.defaultModel) ?: AiEngine.MISTRAL.defaultModel
     )
-    val nemotronModel: StateFlow<String> = _nemotronModel.asStateFlow()
+    val mistralModel: StateFlow<String> = _mistralModel.asStateFlow()
+
+    private val _themeMode = MutableStateFlow(
+        AppThemeMode.fromName(settingsPrefs.getString(KEY_THEME_MODE, AppThemeMode.NAVY.name))
+    )
+    val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
+
+    private val _accentColor = MutableStateFlow(
+        AppAccentColor.fromName(settingsPrefs.getString(KEY_ACCENT_COLOR, AppAccentColor.CYAN.name))
+    )
+    val accentColor: StateFlow<AppAccentColor> = _accentColor.asStateFlow()
+
+    private val _fontScale = MutableStateFlow(
+        AppFontScale.fromName(settingsPrefs.getString(KEY_FONT_SCALE, AppFontScale.MEDIUM.name))
+    )
+    val fontScale: StateFlow<AppFontScale> = _fontScale.asStateFlow()
 
     private val _hasGeminiKey = MutableStateFlow(loadApiKeyInternal(AiEngine.GEMINI) != null)
     val hasGeminiKey: StateFlow<Boolean> = _hasGeminiKey.asStateFlow()
@@ -169,9 +187,15 @@ class SecurePreferences(
     private val _hasOpenRouterKey = MutableStateFlow(loadApiKeyInternal(AiEngine.OPENROUTER) != null)
     val hasOpenRouterKey: StateFlow<Boolean> = _hasOpenRouterKey.asStateFlow()
 
+    private val _hasMistralKey = MutableStateFlow(loadApiKeyInternal(AiEngine.MISTRAL) != null)
+    val hasMistralKey: StateFlow<Boolean> = _hasMistralKey.asStateFlow()
+
     private val _hasCompletedOnboarding = MutableStateFlow(
         settingsPrefs.getBoolean(KEY_ONBOARDING_COMPLETED, false) ||
-        (loadApiKeyInternal(AiEngine.GEMINI) != null || loadApiKeyInternal(AiEngine.GROQ) != null || loadApiKeyInternal(AiEngine.OPENROUTER) != null)
+        (loadApiKeyInternal(AiEngine.GEMINI) != null ||
+            loadApiKeyInternal(AiEngine.GROQ) != null ||
+            loadApiKeyInternal(AiEngine.OPENROUTER) != null ||
+            loadApiKeyInternal(AiEngine.MISTRAL) != null)
     )
     val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
 
@@ -188,13 +212,8 @@ class SecurePreferences(
     val dailyTokens: StateFlow<Int> = _dailyTokens.asStateFlow()
 
     /**
-     * Requests this app actually sent today, per engine. Nothing is estimated and
-     * nothing is back-filled: the counter only moves when [recordEngineRequest] is
-     * called, so it starts from zero on the version that ships that call. Counts are
-     * keyed by engine id and share one date stamp, and a stale date reads as empty.
-     * OpenRouter and Nemotron are counted separately even though they share one key
-     * (and therefore one free limit), because Nemotron's own roughly 50 a day is the
-     * number worth watching.
+     * Requests this app actually sent today, per engine. Counts are keyed by engine id
+     * and share one date stamp, and a stale date reads as empty.
      */
     private val _dailyRequests = MutableStateFlow(readTodayRequests())
     val dailyRequests: StateFlow<Map<AiEngine, Int>> = _dailyRequests.asStateFlow()
@@ -235,6 +254,21 @@ class SecurePreferences(
         settingsPrefs.edit().putInt(KEY_DISCUSSION_ROUNDS, clamped).apply()
     }
 
+    fun setThemeMode(mode: AppThemeMode) {
+        _themeMode.value = mode
+        settingsPrefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+    }
+
+    fun setAccentColor(accent: AppAccentColor) {
+        _accentColor.value = accent
+        settingsPrefs.edit().putString(KEY_ACCENT_COLOR, accent.name).apply()
+    }
+
+    fun setFontScale(scale: AppFontScale) {
+        _fontScale.value = scale
+        settingsPrefs.edit().putString(KEY_FONT_SCALE, scale.name).apply()
+    }
+
     fun setModelForEngine(engine: AiEngine, modelId: String) {
         when (engine) {
             AiEngine.GEMINI -> {
@@ -249,9 +283,9 @@ class SecurePreferences(
                 _openRouterModel.value = modelId
                 settingsPrefs.edit().putString(KEY_OPENROUTER_MODEL, modelId).apply()
             }
-            AiEngine.NVIDIA_NEMOTRON -> {
-                _nemotronModel.value = modelId
-                settingsPrefs.edit().putString(KEY_NEMOTRON_MODEL, modelId).apply()
+            AiEngine.MISTRAL -> {
+                _mistralModel.value = modelId
+                settingsPrefs.edit().putString(KEY_MISTRAL_MODEL, modelId).apply()
             }
             AiEngine.GROUP -> {}
         }
@@ -272,7 +306,7 @@ class SecurePreferences(
             AiEngine.GEMINI -> _geminiModel.value
             AiEngine.GROQ -> _groqModel.value
             AiEngine.OPENROUTER -> _openRouterModel.value
-            AiEngine.NVIDIA_NEMOTRON -> _nemotronModel.value
+            AiEngine.MISTRAL -> _mistralModel.value
             AiEngine.GROUP -> AiEngine.GEMINI.defaultModel
         }
     }
@@ -308,7 +342,8 @@ class SecurePreferences(
         return when (engine) {
             AiEngine.GEMINI -> _hasGeminiKey.value
             AiEngine.GROQ -> _hasGroqKey.value
-            AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> _hasOpenRouterKey.value
+            AiEngine.OPENROUTER -> _hasOpenRouterKey.value
+            AiEngine.MISTRAL -> _hasMistralKey.value
             AiEngine.GROUP -> true // Group checks individual engine keys dynamically
         }
     }
@@ -371,6 +406,7 @@ class SecurePreferences(
         _hasGeminiKey.value = false
         _hasGroqKey.value = false
         _hasOpenRouterKey.value = false
+        _hasMistralKey.value = false
     }
 
     fun clearAll() {
@@ -382,10 +418,11 @@ class SecurePreferences(
         _geminiModel.value = AiEngine.GEMINI.defaultModel
         _groqModel.value = AiEngine.GROQ.defaultModel
         _openRouterModel.value = AiEngine.OPENROUTER.defaultModel
-        _nemotronModel.value = AiEngine.NVIDIA_NEMOTRON.defaultModel
+        _mistralModel.value = AiEngine.MISTRAL.defaultModel
         _hasGeminiKey.value = false
         _hasGroqKey.value = false
         _hasOpenRouterKey.value = false
+        _hasMistralKey.value = false
         _dailyTokens.value = 0
         _dailyRequests.value = emptyMap()
         _temperature.value = 0.7f
@@ -393,12 +430,12 @@ class SecurePreferences(
         _discussionRounds.value = DEFAULT_DISCUSSION_ROUNDS
         _characterAnimationEnabled.value = true
         _reduceMotionSetting.value = false
+        _themeMode.value = AppThemeMode.NAVY
+        _accentColor.value = AppAccentColor.CYAN
+        _fontScale.value = AppFontScale.MEDIUM
     }
 
-    fun keyOwner(engine: AiEngine): AiEngine = when (engine) {
-        AiEngine.NVIDIA_NEMOTRON -> AiEngine.OPENROUTER
-        else -> engine
-    }
+    fun keyOwner(engine: AiEngine): AiEngine = engine
 
     private fun loadApiKeyInternal(engine: AiEngine): String? {
         val encrypted = securePrefs.getString(engineKeyPref(keyOwner(engine)), null) ?: return null
@@ -415,7 +452,8 @@ class SecurePreferences(
         when (keyOwner(engine)) {
             AiEngine.GEMINI -> _hasGeminiKey.value = hasKey
             AiEngine.GROQ -> _hasGroqKey.value = hasKey
-            AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> _hasOpenRouterKey.value = hasKey
+            AiEngine.OPENROUTER -> _hasOpenRouterKey.value = hasKey
+            AiEngine.MISTRAL -> _hasMistralKey.value = hasKey
             AiEngine.GROUP -> {}
         }
     }
@@ -489,7 +527,10 @@ class SecurePreferences(
         private const val KEY_GEMINI_MODEL = "model_gemini"
         private const val KEY_GROQ_MODEL = "model_groq"
         private const val KEY_OPENROUTER_MODEL = "model_openrouter"
-        private const val KEY_NEMOTRON_MODEL = "model_nemotron"
+        private const val KEY_MISTRAL_MODEL = "model_mistral"
+        private const val KEY_THEME_MODE = "app_theme_mode"
+        private const val KEY_ACCENT_COLOR = "app_accent_color"
+        private const val KEY_FONT_SCALE = "app_font_scale"
         private const val KEY_TOKEN_DATE = "daily_token_date"
         private const val KEY_TOKEN_COUNT = "daily_token_count"
         private const val KEY_REQUEST_DATE = "daily_request_date"

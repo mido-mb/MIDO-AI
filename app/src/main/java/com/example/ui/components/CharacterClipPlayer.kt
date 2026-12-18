@@ -77,8 +77,10 @@ internal fun resolveCharacterClip(
 ): ResolvedCharacterClip? {
     val target = if (engine == AiEngine.GROUP) AiEngine.GEMINI else engine
 
+    val clipPrefix = if (target == AiEngine.MISTRAL) "nemotron" else target.id
+
     fun lookup(clipState: CharacterState): Int = context.resources.getIdentifier(
-        "char_${target.id}_${clipState.clipName}",
+        "char_${clipPrefix}_${clipState.clipName}",
         "raw",
         context.packageName
     )
@@ -116,9 +118,13 @@ internal fun characterClipBackground(
     clip: ResolvedCharacterClip?,
     clipsOn: Boolean
 ): Color {
-    // Every clip now carries its engine's exact stage colour behind the
-    // character (see CLIPS.md), so the stage stays that colour in every state.
-    return engine.stageColor
+    // Every clip now carries its baked stage colour behind the character, so keep the
+    // Mistral video stage colour aligned with its existing clip background to prevent seams.
+    return if (engine == AiEngine.MISTRAL && clipsOn && clip != null) {
+        Color(0xFF76B900)
+    } else {
+        engine.stageColor
+    }
 }
 
 /** The state a character is really showing, plus the callback for a clip that plays once. */

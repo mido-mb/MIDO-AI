@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.data.model.AppThemeMode
 import com.example.data.update.UpdateUiState
 import com.example.ui.ChatViewModel
 import com.example.ui.components.rememberReduceMotion
@@ -53,7 +54,24 @@ class MainActivity : ComponentActivity() {
             viewModelRef = chatViewModel
             val hasCompletedOnboarding by chatViewModel.hasCompletedOnboarding.collectAsStateWithLifecycle()
             val updateState by chatViewModel.updateState.collectAsStateWithLifecycle()
+            val themeMode by chatViewModel.securePreferences.themeMode.collectAsStateWithLifecycle()
+            val accentColor by chatViewModel.securePreferences.accentColor.collectAsStateWithLifecycle()
+            val fontScale by chatViewModel.securePreferences.fontScale.collectAsStateWithLifecycle()
             val reduceMotion = rememberReduceMotion()
+
+            LaunchedEffect(themeMode) {
+                if (themeMode == AppThemeMode.LIGHT) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    )
+                } else {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    )
+                }
+            }
 
             var showWelcomeOverlay by rememberSaveable { mutableStateOf(true) }
             var autoPresentedUpdateVersion by remember { mutableIntStateOf(-1) }
@@ -65,7 +83,11 @@ class MainActivity : ComponentActivity() {
                 chatViewModel.handleIncomingShareIntent(intent)
             }
 
-            MidoTheme {
+            MidoTheme(
+                themeMode = themeMode,
+                accentColor = accentColor,
+                fontScale = fontScale
+            ) {
                 val navController = rememberNavController()
 
                 // Automatically show UpdateScreen when older app detects a newer release

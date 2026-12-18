@@ -39,12 +39,13 @@ class ExampleRobolectricTest {
         assertTrue(context.resources.getDrawable(R.drawable.img_launcher_char, null) != null)
         assertTrue(context.resources.getDrawable(R.drawable.splash_screen, null) != null)
         assertEquals(4, AiEngine.individualEngines.size)
-        assertEquals(AiEngine.NVIDIA_NEMOTRON, AiEngine.individualEngines[3])
-        assertEquals(listOf(AiEngine.GEMINI, AiEngine.GROQ, AiEngine.OPENROUTER), AiEngine.keyEntryEngines)
+        assertEquals(AiEngine.MISTRAL, AiEngine.individualEngines[3])
+        assertEquals(AiEngine.MISTRAL, AiEngine.fromId("nemotron"))
+        assertEquals(listOf(AiEngine.GEMINI, AiEngine.GROQ, AiEngine.OPENROUTER, AiEngine.MISTRAL), AiEngine.keyEntryEngines)
     }
 
     @Test
-    fun `secure preferences stores encrypted keys for all engines including nemotron and stage size`() {
+    fun `secure preferences stores encrypted keys for all engines including mistral and appearance`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("mido_secure_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("mido_settings_prefs", Context.MODE_PRIVATE).edit().clear().commit()
@@ -73,14 +74,18 @@ class ExampleRobolectricTest {
         assertTrue(prefs.hasKeyForEngine(AiEngine.GROQ))
         assertEquals(groqKey, prefs.getApiKey(AiEngine.GROQ))
 
-        // OpenRouter key is shared seamlessly with Nemotron
+        // OpenRouter and Mistral now own independent keys
         val openRouterKey = "sk-or-v1-OpenRouter789"
         prefs.saveApiKey(AiEngine.OPENROUTER, openRouterKey)
         assertTrue(prefs.hasKeyForEngine(AiEngine.OPENROUTER))
-        assertTrue(prefs.hasKeyForEngine(AiEngine.NVIDIA_NEMOTRON))
+        assertFalse(prefs.hasKeyForEngine(AiEngine.MISTRAL))
         assertEquals(openRouterKey, prefs.getApiKey(AiEngine.OPENROUTER))
-        assertEquals(openRouterKey, prefs.getApiKey(AiEngine.NVIDIA_NEMOTRON))
-        assertEquals("nvidia/nemotron-3-ultra-550b-a55b:free", prefs.getModelForEngine(AiEngine.NVIDIA_NEMOTRON))
+
+        val mistralKey = "mistral_secret_key_999"
+        prefs.saveApiKey(AiEngine.MISTRAL, mistralKey)
+        assertTrue(prefs.hasKeyForEngine(AiEngine.MISTRAL))
+        assertEquals(mistralKey, prefs.getApiKey(AiEngine.MISTRAL))
+        assertEquals("mistral-small-latest", prefs.getModelForEngine(AiEngine.MISTRAL))
 
         // Verify plain text is not stored in raw shared prefs
         val rawStored = context.getSharedPreferences("mido_secure_prefs", Context.MODE_PRIVATE)

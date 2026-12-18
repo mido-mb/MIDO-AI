@@ -92,17 +92,19 @@ fun OnboardingScreen(
     val reduceMotion = rememberReduceMotion()
     val density = LocalDensity.current
 
-    // First-launch key wizard: Gemini -> Groq -> OpenRouter (which also powers Nemotron as the 4th engine)
+    // First-launch key wizard: Gemini -> Groq -> OpenRouter -> Mistral (all 4 have free keys)
     val stepEngines = AiEngine.keyEntryEngines
     var currentStep by remember { mutableIntStateOf(0) }
 
     var geminiKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.GEMINI) ?: "") }
     var groqKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.GROQ) ?: "") }
     var openRouterKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.OPENROUTER) ?: "") }
+    var mistralKey by remember { mutableStateOf(viewModel.securePreferences.getApiKey(AiEngine.MISTRAL) ?: "") }
 
     val hasGeminiKey by viewModel.securePreferences.hasGeminiKey.collectAsStateWithLifecycle()
     val hasGroqKey by viewModel.securePreferences.hasGroqKey.collectAsStateWithLifecycle()
     val hasOpenRouterKey by viewModel.securePreferences.hasOpenRouterKey.collectAsStateWithLifecycle()
+    val hasMistralKey by viewModel.securePreferences.hasMistralKey.collectAsStateWithLifecycle()
 
     var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var isTesting by remember { mutableStateOf(false) }
@@ -112,26 +114,31 @@ fun OnboardingScreen(
     val currentKey = when (activeEngine) {
         AiEngine.GEMINI -> geminiKey
         AiEngine.GROQ -> groqKey
-        else -> openRouterKey
+        AiEngine.OPENROUTER -> openRouterKey
+        else -> mistralKey
     }
 
     val hasAnyReadyKey = hasGeminiKey ||
         hasGroqKey ||
         hasOpenRouterKey ||
+        hasMistralKey ||
         geminiKey.isNotBlank() ||
         groqKey.isNotBlank() ||
-        openRouterKey.isNotBlank()
+        openRouterKey.isNotBlank() ||
+        mistralKey.isNotBlank()
 
     val engineDesc = when (activeEngine) {
         AiEngine.GEMINI -> "محرك Gemini الأساسي من Google. مجاني وسريع جداً ويدعم الصور والملفات."
         AiEngine.GROQ -> "محرك Groq فائق السرعة لتوليد النصوص والأكواد مجاناً."
-        else -> "محرك OpenRouter للوصول إلى أحدث الموديلات المجانية، ويشغّل أيضاً محرك Nemotron (الرابع) تلقائياً بنفس المفتاح."
+        AiEngine.OPENROUTER -> "محرك OpenRouter للوصول إلى أحدث الموديلات المجانية بمفتاح واحد."
+        else -> "محرك Mistral AI القوي والمجاني للبرمجة واللغة العربية مع مفتاح مستقل من console.mistral.ai."
     }
 
     fun persistCurrentAndAnyEnteredKeys() {
         if (geminiKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.GEMINI, geminiKey)
         if (groqKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.GROQ, groqKey)
         if (openRouterKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.OPENROUTER, openRouterKey)
+        if (mistralKey.isNotBlank()) viewModel.securePreferences.saveApiKey(AiEngine.MISTRAL, mistralKey)
     }
 
     fun finishOnboarding() {
@@ -259,7 +266,8 @@ fun OnboardingScreen(
                             when (activeEngine) {
                                 AiEngine.GEMINI -> geminiKey = newVal
                                 AiEngine.GROQ -> groqKey = newVal
-                                else -> openRouterKey = newVal
+                                AiEngine.OPENROUTER -> openRouterKey = newVal
+                                else -> mistralKey = newVal
                             }
                         },
                         label = { Text("مفتاح ${activeEngine.displayName}") },
@@ -281,7 +289,8 @@ fun OnboardingScreen(
                                             when (activeEngine) {
                                                 AiEngine.GEMINI -> geminiKey = trimmed
                                                 AiEngine.GROQ -> groqKey = trimmed
-                                                else -> openRouterKey = trimmed
+                                                AiEngine.OPENROUTER -> openRouterKey = trimmed
+                                                else -> mistralKey = trimmed
                                             }
                                         }
                                     },

@@ -92,9 +92,7 @@ import com.example.ui.components.EmptyChatState
 import com.example.ui.components.EngineSwitcherStrip
 import com.example.ui.components.GroupChatControlPanel
 import com.example.ui.components.rememberReduceMotion
-import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.LocalMidoPalette
-import com.example.ui.theme.NavyText
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -247,8 +245,8 @@ fun ChatScreen(
                             scope.launch { drawerState.close() }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = BrandBlue,
-                            contentColor = NavyText
+                            containerColor = palette.stageBlue,
+                            contentColor = palette.onPrimary
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -349,10 +347,6 @@ fun ChatScreen(
             // STAGE SIZE RULE: Stage takes stageSizeRatio of full screen (default 50%), never shrinks when keyboard opens
             val calculatedStageHeight = (totalHeight * stageSizeRatio).coerceIn(180.dp, totalHeight * 0.65f)
 
-            var characterSwipeOffsetPx by remember { mutableFloatStateOf(0f) }
-            val maxSwipeRangePx = with(density) { 140.dp.toPx() }
-            val swipeSwitchThresholdPx = with(density) { 58.dp.toPx() }
-
             Column(modifier = Modifier.fillMaxSize()) {
                 // Persistent Morphing Stage with Stitch Glow & Sparkles
                 CharacterStage(
@@ -376,26 +370,7 @@ fun ChatScreen(
                     tapReactionText = tapReactionText,
                     shareGreetingText = shareGreetingText,
                     isVoiceListening = isVoiceListening,
-                    voiceRms = voiceRms,
-                    swipeOffsetPx = characterSwipeOffsetPx,
-                    onSwipeOffsetChanged = { characterSwipeOffsetPx = it },
-                    onSwipeRelease = { releaseOffsetPx ->
-                        val sign = when {
-                            releaseOffsetPx > swipeSwitchThresholdPx -> 1
-                            releaseOffsetPx < -swipeSwitchThresholdPx -> -1
-                            else -> 0
-                        }
-                        if (sign != 0) {
-                            val engines = AiEngine.selectableEngines
-                            val curIndex = engines.indexOf(selectedEngine)
-                            val indexDelta = if (layoutDirection == LayoutDirection.Rtl) -sign else sign
-                            val target = engines.getOrNull(curIndex + indexDelta)
-                            if (target != null) {
-                                viewModel.onEngineSelected(target)
-                            }
-                        }
-                        characterSwipeOffsetPx = 0f
-                    }
+                    voiceRms = voiceRms
                 )
 
                 // Lower Half: Chat Sheet
@@ -412,7 +387,7 @@ fun ChatScreen(
                         modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // Engine Switcher Strip above composer with sliding glass bubble
+                        // Clean Engine Switcher Strip (switching strictly via bar)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -421,9 +396,7 @@ fun ChatScreen(
                         ) {
                             EngineSwitcherStrip(
                                 selectedEngine = selectedEngine,
-                                onEngineSelected = { viewModel.onEngineSelected(it) },
-                                swipeDragOffsetPx = characterSwipeOffsetPx,
-                                maxSwipeDragPx = maxSwipeRangePx
+                                onEngineSelected = { viewModel.onEngineSelected(it) }
                             )
                         }
                         if (selectedEngine == com.example.data.model.AiEngine.GROUP) {
@@ -503,11 +476,11 @@ fun ChatScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (currentConversationId != null) {
                                     Surface(
-                                        color = if (nextStep.isNullOrBlank()) palette.surface1 else BrandBlue.copy(alpha = 0.14f),
+                                        color = if (nextStep.isNullOrBlank()) palette.surface1 else palette.stageBlue.copy(alpha = 0.14f),
                                         shape = RoundedCornerShape(50.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (nextStep.isNullOrBlank()) palette.outlineSecondary else BrandBlue.copy(alpha = 0.45f)
+                                            if (nextStep.isNullOrBlank()) palette.outlineSecondary else palette.stageBlue.copy(alpha = 0.45f)
                                         ),
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
@@ -527,7 +500,7 @@ fun ChatScreen(
                                             Icon(
                                                 imageVector = Icons.Outlined.PushPin,
                                                 contentDescription = null,
-                                                tint = if (nextStep.isNullOrBlank()) palette.textSecondary else BrandBlue,
+                                                tint = if (nextStep.isNullOrBlank()) palette.textSecondary else palette.stageBlue,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(

@@ -71,7 +71,8 @@ class OpenAiCompatibleStreamingClient(
 
         val baseUrl = when (engine) {
             AiEngine.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
-            AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> "https://openrouter.ai/api/v1/chat/completions"
+            AiEngine.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
+            AiEngine.MISTRAL -> "https://api.mistral.ai/v1/chat/completions"
             else -> ""
         }
 
@@ -88,7 +89,7 @@ class OpenAiCompatibleStreamingClient(
             .addHeader("Authorization", "Bearer $cleanKey")
             .addHeader("Content-Type", "application/json")
 
-        if (engine == AiEngine.OPENROUTER || engine == AiEngine.NVIDIA_NEMOTRON) {
+        if (engine == AiEngine.OPENROUTER) {
             reqBuilder.addHeader("HTTP-Referer", "https://mido.ai")
             reqBuilder.addHeader("X-Title", "MIDO AI")
         }
@@ -192,7 +193,8 @@ class OpenAiCompatibleStreamingClient(
 
             val baseUrl = when (engine) {
                 AiEngine.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
-                AiEngine.OPENROUTER, AiEngine.NVIDIA_NEMOTRON -> "https://openrouter.ai/api/v1/chat/completions"
+                AiEngine.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
+                AiEngine.MISTRAL -> "https://api.mistral.ai/v1/chat/completions"
                 else -> ""
             }
 
@@ -210,7 +212,7 @@ class OpenAiCompatibleStreamingClient(
                 .addHeader("Authorization", "Bearer $cleanKey")
                 .addHeader("Content-Type", "application/json")
 
-            if (engine == AiEngine.OPENROUTER || engine == AiEngine.NVIDIA_NEMOTRON) {
+            if (engine == AiEngine.OPENROUTER) {
                 reqBuilder.addHeader("HTTP-Referer", "https://mido.ai")
                 reqBuilder.addHeader("X-Title", "MIDO AI")
             }

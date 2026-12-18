@@ -228,37 +228,10 @@ fun CharacterStage(
             .background(animatedStageColor.value)
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        // Swipe and tap cover the whole stage now, not a square in the middle of it. The
-        // character still tracks the finger exactly, and the bubble in ChatScreen still moves
-        // the same way, because both read the same offset.
+        // Tap covers the whole stage; model switching is strictly controlled by the switcher strip.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(reduceMotion) {
-                    var cumulativeDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            cumulativeDrag = 0f
-                        },
-                        onDragEnd = {
-                            val releaseValue = cumulativeDrag
-                            cumulativeDrag = 0f
-                            onSwipeRelease(releaseValue)
-                        },
-                        onDragCancel = {
-                            cumulativeDrag = 0f
-                            onSwipeOffsetChanged(0f)
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            cumulativeDrag = (cumulativeDrag + dragAmount).coerceIn(-maxDragPx, maxDragPx)
-                            onSwipeOffsetChanged(cumulativeDrag)
-                        }
-                    )
-                }
-                .graphicsLayer {
-                    translationX = swipeOffsetPx
-                }
                 .testTag("character_stage_tap_area")
                 .semantics {
                     contentDescription = characterDescription
@@ -821,7 +794,7 @@ private fun engineExpressionDrawable(engine: AiEngine, expression: CharacterExpr
             CharacterExpression.WAITING -> R.drawable.char_openrouter_waiting
             CharacterExpression.ERROR -> R.drawable.char_openrouter_error
         }
-        AiEngine.NVIDIA_NEMOTRON -> when (expression) {
+        AiEngine.MISTRAL -> when (expression) {
             CharacterExpression.HAPPY -> R.drawable.char_nemotron_happy
             CharacterExpression.IDLE -> R.drawable.char_nemotron_idle
             CharacterExpression.BLINK -> R.drawable.char_nemotron_blink
