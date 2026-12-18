@@ -2,7 +2,7 @@
   "versionCode": 4,
   "versionName": "2.2",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI.apk",
-  "apkSha256": "1244e89bf7b55f391df2393cd4cbb5592176e05c43795d832e6b4443b6887d2e",
-  "changelog": "refactor(ui): update app version and refine UI components",
+  "apkSha256": "76bd09406e597d1f57249af8499de3c663675776fd542965d90ba1d71fd17119",
+  "changelog": "fix(update): improve update flow and error handling",
   "mandatory": false
 }
