@@ -88,11 +88,7 @@ fun WelcomeHelloOverlay(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer { alpha = overlayAlpha.value }
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(BrandBlue, Color(0xFF0A9AD8))
-                )
-            )
+            .background(Color(0xFF89D3F8))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -168,12 +164,12 @@ fun WelcomeHelloOverlay(
                         val composePath = activePath.asComposePath()
                         val strokeWidthPx = (5.5f * scale).coerceIn(4f, 16f)
 
-                        // Soft luminous backing stroke
+                        // Soft sky-depth halo stroke for crisp contrast on light blue
                         drawPath(
                             path = composePath,
-                            color = Color.White.copy(alpha = 0.25f),
+                            color = Color(0xFF0A5E8A).copy(alpha = 0.22f),
                             style = Stroke(
-                                width = strokeWidthPx * 1.9f,
+                                width = strokeWidthPx * 2.1f,
                                 cap = StrokeCap.Round,
                                 join = StrokeJoin.Round
                             )
@@ -206,30 +202,48 @@ fun WelcomeHelloOverlay(
             Text(
                 text = "اضغط في أي مكان للمتابعة",
                 style = MaterialTheme.typography.labelMedium.copy(
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = Color(0xFF07324D).copy(alpha = 0.72f),
                     fontSize = 12.sp
                 )
             )
 
             Spacer(modifier = Modifier.weight(0.25f))
 
-            // Character sits anchored flush at the bottom edge (head + upper body only)
+            // Character sits anchored flush at the bottom edge with seamless light-blue blending
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1.35f),
+                    .weight(1.4f),
                 contentAlignment = Alignment.BottomCenter
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.char_gemini_happy),
-                    contentDescription = stringResource(R.string.cd_character_stage),
-                    alignment = Alignment.BottomCenter,
-                    contentScale = ContentScale.Fit,
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                        .testTag("welcome_hello_character")
-                )
+                        .aspectRatio(1f, matchHeightConstraintsFirst = true),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_welcome_hero),
+                        contentDescription = stringResource(R.string.cd_character_stage),
+                        alignment = Alignment.BottomCenter,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("welcome_hello_character")
+                    )
+                    // Subtle edge-fade scrims ensure zero seam against the #89D3F8 canvas on any aspect ratio
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF89D3F8), Color.Transparent)
+                                )
+                            )
+                    )
+                }
             }
         }
     }

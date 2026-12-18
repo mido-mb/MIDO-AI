@@ -6,7 +6,9 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +39,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
@@ -52,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -487,22 +493,55 @@ fun ChatScreen(
                             }
                         }
 
-                        // Chat Composer (min 56dp, grows to 5 lines)
+                        // Chat Composer area
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 680.dp)
                                 .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp)
                         ) {
-                            Column {
-                                TextButton(
-                                    onClick = {
-                                        nextStepInput = nextStep.orEmpty()
-                                        showNextStepDialog = true
-                                    },
-                                    enabled = currentConversationId != null
-                                ) {
-                                    Text(if (nextStep.isNullOrBlank()) "تثبيت الخطوة التالية" else "الخطوة التالية: $nextStep")
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (currentConversationId != null) {
+                                    Surface(
+                                        color = if (nextStep.isNullOrBlank()) palette.surface1 else BrandBlue.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(50.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (nextStep.isNullOrBlank()) palette.outlineSecondary else BrandBlue.copy(alpha = 0.45f)
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .heightIn(min = 34.dp)
+                                            .clip(RoundedCornerShape(50.dp))
+                                            .clickable {
+                                                nextStepInput = nextStep.orEmpty()
+                                                showNextStepDialog = true
+                                            }
+                                            .testTag("next_step_chip")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.PushPin,
+                                                contentDescription = null,
+                                                tint = if (nextStep.isNullOrBlank()) palette.textSecondary else BrandBlue,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (nextStep.isNullOrBlank()) "تثبيت الخطوة التالية" else "الخطوة التالية: $nextStep",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 11.5.sp
+                                                ),
+                                                color = if (nextStep.isNullOrBlank()) palette.textSecondary else palette.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                                 ChatComposer(
                                     engineActivities = engineActivities,

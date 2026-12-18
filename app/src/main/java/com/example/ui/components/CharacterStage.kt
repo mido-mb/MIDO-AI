@@ -182,9 +182,9 @@ fun CharacterStage(
     // The stage colour follows the clip rather than fighting it. Idle and working have the engine
     // colour baked in, the rest are almost white, and painting blue behind a white clip would
     // show its square edge as a card floating in the middle of the stage. In group chat each
-    // rectangle carries its own colour, so the stage behind them stays indigo.
+    // In group chat each rectangle carries its own colour, so the stage behind them stays soft light blue.
     val stageTargetColor = if (engine == AiEngine.GROUP) {
-        engine.stageColor
+        Color(0xFF89D3F8)
     } else {
         characterClipBackground(engine, clips[engine], clipsOn)
     }
@@ -429,17 +429,18 @@ fun CharacterStage(
             }
         }
 
-        // Top Navigation and Clean MIDO AI Wordmark (never covers character face)
-        Row(
+        // Top Navigation and Clean MIDO AI Wordmark (wordmark stays dead-center regardless of button count)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = if (showTopControls) Arrangement.SpaceBetween else Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             if (showTopControls) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconButton(
                         onClick = onOpenHistory,
                         modifier = Modifier.testTag("history_button")
@@ -448,7 +449,7 @@ fun CharacterStage(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.16f)),
+                                .background(Color.Black.copy(alpha = 0.22f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -469,7 +470,7 @@ fun CharacterStage(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.16f)),
+                                    .background(Color.Black.copy(alpha = 0.22f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -486,10 +487,12 @@ fun CharacterStage(
 
             // Clean "MIDO AI" wordmark badge
             Surface(
-                color = Color.Black.copy(alpha = 0.20f),
+                color = Color.Black.copy(alpha = 0.26f),
                 shape = RoundedCornerShape(50.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                modifier = Modifier.testTag("mido_ai_wordmark")
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .testTag("mido_ai_wordmark")
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -516,13 +519,15 @@ fun CharacterStage(
             if (showTopControls) {
                 IconButton(
                     onClick = onOpenSettings,
-                    modifier = Modifier.testTag("settings_button")
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .testTag("settings_button")
                 ) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.16f)),
+                            .background(Color.Black.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -609,7 +614,7 @@ private fun GroupCharacterRectangles(
                                 .graphicsLayer { alpha = rectangleAlpha.value }
                                 .clip(shape)
                                 .background(rectangleColor.value)
-                                .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
+                                .border(1.5.dp, Color.White.copy(alpha = 0.65f), shape)
                                 .testTag("group_rectangle_${stageEngine.id}"),
                             contentAlignment = Alignment.BottomCenter
                         ) {

@@ -102,8 +102,11 @@ import java.util.Locale
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -127,7 +130,8 @@ fun EngineSwitcherStrip(
     val layoutDirection = LocalLayoutDirection.current
     val engines = AiEngine.selectableEngines
 
-    var stripWidthPx by remember { mutableStateOf(0f) }
+    var innerWidthPx by remember { mutableStateOf(0f) }
+    var innerHeightPx by remember { mutableStateOf(0f) }
     val tabBounds = remember { androidx.compose.runtime.mutableStateMapOf<AiEngine, Pair<Float, Float>>() }
 
     val selectedIndex = engines.indexOf(selectedEngine).coerceAtLeast(0)
@@ -162,7 +166,7 @@ fun EngineSwitcherStrip(
             targetX to targetW
         } else if (dragFraction != 0f) {
             // Edge bounce strictly clamped inside strip bounds
-            val edgeNudge = dragFraction * (curW * 0.14f)
+            val edgeNudge = dragFraction * (curW * 0.12f)
             (curX + edgeNudge) to curW
         } else {
             curX to curW
@@ -171,7 +175,7 @@ fun EngineSwitcherStrip(
         0f to 0f
     }
 
-    val maxX = (stripWidthPx - rawTargetWidth).coerceAtLeast(0f)
+    val maxX = (innerWidthPx - rawTargetWidth).coerceAtLeast(0f)
     val clampedTargetX = rawTargetX.coerceIn(0f, maxX)
 
     val isDragging = abs(swipeDragOffsetPx) > 1f
@@ -192,55 +196,63 @@ fun EngineSwitcherStrip(
         label = "glass_bubble_w"
     )
     val density = LocalDensity.current
-    val finalBubbleX = animatedX.coerceIn(0f, (stripWidthPx - animatedW).coerceAtLeast(0f))
+    val finalBubbleX = animatedX.coerceIn(0f, (innerWidthPx - animatedW).coerceAtLeast(0f))
     val activeAccentColor = if (neighborEngine != null && abs(dragFraction) > 0.55f) {
         neighborEngine.stageColor
     } else {
         selectedEngine.stageColor
     }
+    val bubbleAccentFill = if (activeAccentColor == Color(0xFF1E293B)) {
+        Color(0xFF6366F1)
+    } else {
+        activeAccentColor
+    }
 
     Surface(
-        color = palette.surface2.copy(alpha = 0.88f),
+        color = palette.surface1,
         shape = RoundedCornerShape(50.dp),
-        border = BorderStroke(1.dp, palette.outlineSecondary),
+        border = BorderStroke(1.dp, palette.outlinePrimary.copy(alpha = 0.72f)),
+        tonalElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50.dp))
-            .onGloballyPositioned { coords ->
-                stripWidthPx = coords.size.width.toFloat()
-            }
             .testTag("engine_switcher_bar")
     ) {
+        // Shared coordinate space: bubble and tabs both live directly inside this padded Box.
+        // Using absoluteOffset prevents RTL mirroring because positionInParent().x is physical LTR.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .clip(RoundedCornerShape(50.dp))
+                .padding(4.dp)
+                .heightIn(min = 40.dp)
+                .onGloballyPositioned { coords ->
+                    innerWidthPx = coords.size.width.toFloat()
+                    innerHeightPx = coords.size.height.toFloat()
+                }
         ) {
-            // Sliding frosted glass bubble clipped and clamped inside the bar
-            if (animatedW > 4f) {
+            if (animatedW > 4f && innerHeightPx > 4f) {
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(finalBubbleX.roundToInt(), 0) }
+                        .align(Alignment.CenterStart)
+                        .absoluteOffset { IntOffset(finalBubbleX.roundToInt(), 0) }
                         .width(with(density) { animatedW.toDp() })
-                        .height(44.dp)
-                        .padding(3.dp)
+                        .height(with(density) { innerHeightPx.toDp() })
                         .clip(RoundedCornerShape(50.dp))
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    activeAccentColor.copy(alpha = 0.34f),
-                                    activeAccentColor.copy(alpha = 0.18f)
+                                    bubbleAccentFill.copy(alpha = 0.42f),
+                                    bubbleAccentFill.copy(alpha = 0.24f)
                                 )
                             )
                         )
                         .border(
-                            width = 1.25.dp,
+                            width = 1.dp,
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.55f),
-                                    activeAccentColor.copy(alpha = 0.72f)
+                                    Color.White.copy(alpha = 0.45f),
+                                    bubbleAccentFill.copy(alpha = 0.85f)
                                 )
                             ),
                             shape = RoundedCornerShape(50.dp)
@@ -252,20 +264,26 @@ fun EngineSwitcherStrip(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .padding(horizontal = 3.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    .heightIn(min = 40.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 engines.forEach { engine ->
                     val isSelected = engine == selectedEngine
                     val contentColor = if (isSelected) Color.White else palette.textSecondary
+                    val dotColor = if (engine == AiEngine.OPENROUTER) Color(0xFF818CF8) else engine.stageColor
+                    val tabWeight = when (engine) {
+                        AiEngine.OPENROUTER -> 1.35f
+                        AiEngine.NVIDIA_NEMOTRON -> 1.18f
+                        AiEngine.GEMINI -> 0.98f
+                        AiEngine.GROQ -> 0.82f
+                        AiEngine.GROUP -> 0.96f
+                    }
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 38.dp)
+                            .weight(tabWeight)
+                            .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(50.dp))
                             .onGloballyPositioned { coords ->
                                 tabBounds[engine] = coords.positionInParent().x to coords.size.width.toFloat()
@@ -280,7 +298,7 @@ fun EngineSwitcherStrip(
                             .testTag("engine_tab_${engine.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -289,23 +307,23 @@ fun EngineSwitcherStrip(
                                     imageVector = Icons.Outlined.Groups,
                                     contentDescription = null,
                                     tint = contentColor,
-                                    modifier = Modifier.size(12.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
-                                Spacer(modifier = Modifier.width(2.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(5.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSelected) Color.White else engine.stageColor)
+                                        .background(if (isSelected) Color.White else dotColor)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                             }
                             Text(
                                 text = if (engine == AiEngine.GROUP) "جماعي" else engine.displayName,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp
+                                    fontSize = 10.5.sp
                                 ),
                                 color = contentColor,
                                 maxLines = 1,
@@ -358,6 +376,7 @@ fun GroupChatControlPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -380,14 +399,13 @@ fun GroupChatControlPanel(
                     }
 
                     IconButton(
-                        onClick = { showHonestyInfo = !showHonestyInfo },
-                        modifier = Modifier.size(24.dp)
+                        onClick = { showHonestyInfo = !showHonestyInfo }
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Info,
                             contentDescription = "توضيح",
                             tint = palette.textSecondary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -456,15 +474,13 @@ fun GroupChatControlPanel(
                             )
                             IconButton(
                                 onClick = { onStopEngine(engine) },
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .testTag("stop_engine_${engine.id}")
+                                modifier = Modifier.testTag("stop_engine_${engine.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Stop,
                                     contentDescription = "أوقف ${engine.displayName}",
                                     tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -1152,193 +1168,287 @@ fun ChatComposer(
         label = "send_press_scale"
     )
 
+    var isFocused by remember { mutableStateOf(false) }
     val canSend = text.isNotBlank() || pendingImagePath != null
+    val borderColor = when {
+        isVoiceListening -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+        isFocused || canSend -> BrandBlue.copy(alpha = 0.65f)
+        else -> palette.outlinePrimary.copy(alpha = 0.7f)
+    }
 
     Surface(
         color = palette.surface1,
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, palette.outlineSecondary),
+        shape = RoundedCornerShape(26.dp),
+        border = BorderStroke(if (isFocused || isVoiceListening) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = 4.dp,
+        tonalElevation = 3.dp,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            if (!pendingImagePath.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val attachment = File(pendingImagePath)
-                    if (attachment.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp")) {
-                        AsyncImage(
-                            model = attachment,
-                            contentDescription = "معاينة الصورة المرفقة",
-                            contentScale = ContentScale.Crop,
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Attachment preview tray
+            AnimatedVisibility(visible = !pendingImagePath.isNullOrBlank()) {
+                pendingImagePath?.let { path ->
+                    val attachment = File(path)
+                    Surface(
+                        color = palette.surface2.copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, palette.outlineSecondary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 2.dp)
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, palette.outlineSecondary, RoundedCornerShape(12.dp))
-                        )
-                    } else {
-                        Surface(
-                            color = palette.surface2,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(52.dp)
+                                .fillMaxWidth()
+                                .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            if (attachment.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp")) {
+                                AsyncImage(
+                                    model = attachment,
+                                    contentDescription = "معاينة الصورة المرفقة",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .border(1.dp, palette.outlineSecondary, RoundedCornerShape(10.dp))
+                                )
+                            } else {
+                                Surface(
+                                    color = BrandBlue.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = attachment.extension.uppercase().take(4),
+                                            color = BrandBlue,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = attachment.extension.uppercase(),
-                                    color = BrandBlue,
-                                    style = MaterialTheme.typography.labelSmall
+                                    text = attachment.name,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "مرفق جاهز للإرسال",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    color = palette.textSecondary
+                                )
+                            }
+                            IconButton(
+                                onClick = onRemoveImage,
+                                modifier = Modifier.testTag("remove_image_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = stringResource(R.string.cd_remove_image),
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
-                    Text(
-                        text = attachment.name,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onRemoveImage,
-                        modifier = Modifier.testTag("remove_image_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = stringResource(R.string.cd_remove_image),
-                            tint = palette.textSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
             }
 
-            IconButton(
-                onClick = onToggleVoiceInput,
-                modifier = Modifier.testTag("voice_input_button")
+            // Full-width spacious text input area
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+                contentAlignment = Alignment.TopStart
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Mic,
-                    contentDescription = if (isVoiceListening) "إيقاف الاستماع" else "إدخال صوتي",
-                    tint = if (isVoiceListening) MaterialTheme.colorScheme.error else BrandBlue,
-                    modifier = Modifier.size(22.dp)
+                if (text.isEmpty()) {
+                    Text(
+                        text = if (isVoiceListening) "جارٍ الاستماع… تحدث الآن" else "اكتب رسالتك أو سؤالك لـ MIDO AI...",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
+                        color = if (isVoiceListening) MaterialTheme.colorScheme.error else palette.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = onTextChanged,
+                    maxLines = 5,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = palette.textPrimary,
+                        fontSize = 15.5.sp,
+                        lineHeight = 22.sp,
+                        textDirection = TextDirection.ContentOrRtl
+                    ),
+                    cursorBrush = SolidColor(BrandBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isFocused = it.isFocused }
+                        .testTag("composer_input")
                 )
             }
 
-            // Aiming the same text at one engine as its own task. Busy engines
-            // can't take a second one, and a photo or PDF only goes to Gemini,
-            // said out loud instead of failing after Mido taps.
+            // Organized optional background-task routing chips
             val assignTask = onAssignTask
-            if (assignTask != null && canSend) {
-                val hasAttachment = !pendingImagePath.isNullOrBlank()
-                Text(
-                    text = if (hasAttachment) {
-                        "أو اعطيها كمهمة — تحليل الصور وPDF عند Gemini برك"
-                    } else {
-                        "أو اعطيها كمهمة لمحرك وحدو، ويخدمها في الخلفية"
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = palette.textSecondary,
-                        fontSize = 11.sp
-                    ),
-                    modifier = Modifier.padding(start = 8.dp, top = 2.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    AiEngine.individualEngines.forEach { engine ->
-                        val busy = engineActivities[engine]?.busy == true
-                        val fileBlocked = hasAttachment && engine != AiEngine.GEMINI
-                        OutlinedButton(
-                            onClick = { assignTask(engine) },
-                            enabled = !busy && !fileBlocked,
-                            shape = RoundedCornerShape(50.dp),
-                            border = BorderStroke(1.dp, engine.stageColor.copy(alpha = 0.7f)),
-                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 2.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 32.dp)
-                                .testTag("assign_task_${engine.id}")
+            AnimatedVisibility(visible = assignTask != null && canSend) {
+                if (assignTask != null) {
+                    val hasAttachment = !pendingImagePath.isNullOrBlank()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = if (hasAttachment) {
+                                "أو أرسلها كمهمة (الملفات والصور مدعومة عبر Gemini فقط):"
+                            } else {
+                                "أو وجّهها كمهمة في الخلفية:"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = palette.textSecondary,
+                                fontSize = 11.sp
+                            ),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = if (busy) "${engine.displayName} • مشغول" else engine.displayName,
-                                fontSize = 9.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            AiEngine.individualEngines.forEach { engine ->
+                                val busy = engineActivities[engine]?.busy == true
+                                val fileBlocked = hasAttachment && engine != AiEngine.GEMINI
+                                val enabled = !busy && !fileBlocked
+                                val accent = if (engine == AiEngine.OPENROUTER) Color(0xFF818CF8) else engine.stageColor
+                                Surface(
+                                    color = if (enabled) palette.surface2 else palette.surface2.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(50.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (enabled) accent.copy(alpha = 0.55f) else palette.outlineSecondary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 34.dp)
+                                        .clip(RoundedCornerShape(50.dp))
+                                        .clickable(enabled = enabled) { assignTask(engine) }
+                                        .testTag("assign_task_${engine.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (enabled) accent else palette.textTertiary)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (busy) "مشغول" else engine.displayName,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = if (enabled) palette.textPrimary else palette.textTertiary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
+            HorizontalDivider(
+                color = palette.outlineSecondary.copy(alpha = 0.55f),
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+
+            // Clean bottom action toolbar: tools on start, send/stop on end
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.Bottom
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = onPickImage,
                     modifier = Modifier.testTag("attach_image_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
-                        contentDescription = stringResource(R.string.cd_attach_image),
-                        tint = BrandBlue,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(palette.surface2),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = stringResource(R.string.cd_attach_image),
+                            tint = BrandBlue,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
 
                 IconButton(
                     onClick = onPickFile,
                     modifier = Modifier.testTag("attach_file_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = "إرفاق ملف أو PDF",
-                        tint = BrandBlue,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 6.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (text.isEmpty()) {
-                        Text(
-                            text = "اكتب مشروعك أو سؤالك لـ MIDO AI...",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = palette.textTertiary
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(palette.surface2),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = "إرفاق ملف أو PDF",
+                            tint = BrandBlue,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                    BasicTextField(
-                        value = text,
-                        onValueChange = onTextChanged,
-                        maxLines = 5,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = palette.textPrimary,
-                            textDirection = TextDirection.ContentOrRtl
-                        ),
-                        cursorBrush = SolidColor(BrandBlue),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("composer_input")
-                    )
                 }
 
-                // Send used to be replaced by stop, which meant Mido couldn't
-                // write to anybody while one engine answered. Both show now:
-                // a message to a busy engine queues instead of disappearing.
+                IconButton(
+                    onClick = onToggleVoiceInput,
+                    modifier = Modifier.testTag("voice_input_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isVoiceListening) MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
+                                else palette.surface2
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = if (isVoiceListening) "إيقاف الاستماع" else "إدخال صوتي",
+                            tint = if (isVoiceListening) MaterialTheme.colorScheme.error else BrandBlue,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
                 if (isStreaming) {
                     IconButton(
                         onClick = {
@@ -1368,6 +1478,7 @@ fun ChatComposer(
                         }
                     }
                 }
+
                 IconButton(
                     onClick = {
                         if (canSend) {
@@ -1376,32 +1487,29 @@ fun ChatComposer(
                         }
                     },
                     enabled = canSend,
-                        interactionSource = sendInteractionSource,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = sendScale
-                                scaleY = sendScale
-                            }
-                            .testTag("send_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (canSend) BrandBlue
-                                    else palette.surface2
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = stringResource(R.string.cd_send_message),
-                                tint = if (canSend) NavyText else palette.textTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                    interactionSource = sendInteractionSource,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = sendScale
+                            scaleY = sendScale
                         }
+                        .testTag("send_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) BrandBlue else palette.surface2),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = stringResource(R.string.cd_send_message),
+                            tint = if (canSend) NavyText else palette.textTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
+                }
             }
         }
     }
