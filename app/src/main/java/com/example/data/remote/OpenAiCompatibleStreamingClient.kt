@@ -44,7 +44,8 @@ class OpenAiCompatibleStreamingClient(
         modelId: String,
         systemPrompt: String,
         history: List<MessageEntity>,
-        temperature: Float = 0.7f
+        temperature: Float = 0.7f,
+        serverBaseUrl: String? = null
     ): Flow<StreamEvent> = callbackFlow {
         val cleanKey = apiKey?.trim().orEmpty()
         if (cleanKey.isEmpty()) {
@@ -69,7 +70,11 @@ class OpenAiCompatibleStreamingClient(
             return@callbackFlow
         }
 
-        val baseUrl = when (engine) {
+        // In server mode the bearer below is a signed token, not a provider
+        // key, and the Worker swaps it for the real one.
+        val baseUrl = if (serverBaseUrl != null) {
+            serverBaseUrl.trimEnd('/') + "/ai/${engine.id}/chat/completions"
+        } else when (engine) {
             AiEngine.GROQ -> "https://api.groq.com/openai/v1/chat/completions"
             AiEngine.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
             AiEngine.COHERE -> "https://api.cohere.ai/compatibility/v1/chat/completions"

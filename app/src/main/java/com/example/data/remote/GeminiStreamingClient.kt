@@ -50,7 +50,8 @@ class GeminiStreamingClient(
         modelId: String,
         systemPrompt: String,
         history: List<MessageEntity>,
-        temperature: Float = 0.7f
+        temperature: Float = 0.7f,
+        serverBaseUrl: String? = null
     ): Flow<StreamEvent> = callbackFlow {
         val cleanKey = apiKey?.trim().orEmpty()
         if (cleanKey.isEmpty()) {
@@ -80,10 +81,19 @@ class GeminiStreamingClient(
             history = history,
             temperature = temperature
         )
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse"
+        // Server mode sends the same body to Mido's Worker with a signed
+        // token; the Worker adds the real key, which this phone never sees.
+        val url = if (serverBaseUrl != null) {
+            serverBaseUrl.trimEnd('/') + "/ai/gemini/models/$modelId:streamGenerateContent?alt=sse"
+        } else {
+            "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse"
+        }
         val request = Request.Builder()
             .url(url)
-            .addHeader("x-goog-api-key", cleanKey)
+            .apply {
+                if (serverBaseUrl != null) addHeader("Authorization", "Bearer $cleanKey")
+                else addHeader("x-goog-api-key", cleanKey)
+            }
             .addHeader("Content-Type", "application/json")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()

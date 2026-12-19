@@ -1,0 +1,17 @@
+# MIDO AI — Cloudflare Worker (server mode)
+# No API key ever goes in this file. Keys live only as Worker secrets:
+#   wrangler secret put GEMINI_API_KEY      (and the other five, see README)
+name = "k"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# KV namespace mido-kv is already created and bound below.
+# The binding name must stay MIDO_KV — the code looks for exactly that.
+[[kv_namespaces]]
+binding = "MIDO_KV"
+id = "1c5c3ab7533a48d1956790bf10e25bcb"
+
+[vars]
+# Taken from app/google-services.json (project_id). It is not a secret.
+FIREBASE_PROJECT_ID = "gen-lang-client-0502526601"
+# No app-side cap: provider limits and Cloudflare's free tier are the ceiling.
