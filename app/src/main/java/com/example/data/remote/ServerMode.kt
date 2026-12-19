@@ -26,7 +26,7 @@ object ServerConfig {
      * settings card says server mode isn't ready yet instead of failing with
      * a network error nobody can act on.
      */
-    const val WORKER_BASE_URL: String = ""
+    const val WORKER_BASE_URL: String = "https://k.mido11mb.workers.dev"
 
     val isConfigured: Boolean get() = WORKER_BASE_URL.startsWith("https://")
 }
