@@ -416,7 +416,7 @@ function bubble(role,text,we){
     const cp=document.createElement("button");cp.innerHTML='<span class="ms">content_copy</span>';cp.title="نسخ";
     cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(text);toast("تم النسخ");};
     const sp=document.createElement("button");sp.innerHTML='<span class="ms">volume_up</span>';sp.title="استماع";
-    sp.onclick=()=>speak(text);acts.append(cp,sp);b.appendChild(acts);}
+    sp.onclick=()=>speak(text);const rg=document.createElement("button");rg.innerHTML='<span class="ms">refresh</span>';rg.title="إعادة توليد الرد";rg.onclick=()=>{const last=[...history].reverse().find(m=>m.role==="user");if(last)send(last.text);};acts.append(cp,sp,rg);b.appendChild(acts);}
   row.appendChild(b);$("msgs").appendChild(row);$("msgs").scrollTop=$("msgs").scrollHeight;}
 function addMsg(role,text,save,we){
   if(role==="err"){const d=document.createElement("div");d.className="err";
@@ -551,12 +551,12 @@ function syncSettingsUI(){
     "<div><b>"+(u[e.id]||0)+"</b><small>"+e.ar+"</small></div>").join("");
   $("keyRows").innerHTML="";
   ENGINES.slice(0,4).forEach(e=>{const wrap=document.createElement("div");
-    wrap.innerHTML='<label class="fl">محرك '+e.ar+" ("+e.name+")</label>";
+    wrap.innerHTML='<label class="fl">محرك '+e.ar+" ("+e.name+")</label>"+keyLink(e);
     const inp=document.createElement("input");inp.className="field";inp.type="password";inp.dir="ltr";
     inp.autocomplete="off";inp.value=(settings.keys||{})[e.id]||"";inp.placeholder=e.name+" API key";
     inp.onchange=()=>{settings.keys=settings.keys||{};const v=inp.value.trim();
       if(v)settings.keys[e.id]=v;else delete settings.keys[e.id];saveSettings();toast("تم الحفظ");};
-    wrap.appendChild(inp);$("keyRows").appendChild(wrap);});}
+    const eye=document.createElement("button");eye.type="button";eye.className="ghost";eye.style.cssText="width:auto;min-height:40px;margin-top:6px;padding:0 14px";eye.innerHTML='<span class="ms">visibility</span> إظهار / إخفاء المفتاح';eye.onclick=()=>{inp.type=inp.type==="password"?"text":"password";};wrap.appendChild(inp);wrap.appendChild(eye);$("keyRows").appendChild(wrap);});}
 function bindOpts(id,attr,fn){document.querySelectorAll("#"+id+" .opt").forEach(o=>
   o.onclick=()=>{fn(o.dataset[attr]);saveSettings();syncSettingsUI();});}
 bindOpts("themeOpts","theme",v=>settings.theme=v);
@@ -622,7 +622,7 @@ $("input").addEventListener("input",autoGrow);
 $("input").addEventListener("focus",()=>{if(!busy)setState("listening");});
 $("input").addEventListener("blur",()=>{if(!busy)setState("idle");});
 applySettings();renderEngines();renderMsgs();setState("idle");authStatus();autoGrow();
-speech("أهلاً بك في MIDO AI 👋",4000);
+const KEY_LINKS={gemini:["Google AI Studio","https://aistudio.google.com/api-keys"],groq:["console.groq.com","https://console.groq.com/keys"],openrouter:["openrouter.ai/keys","https://openrouter.ai/settings/keys"],cohere:["dashboard.cohere.com","https://dashboard.cohere.com/api-keys"]}; function keyLink(e){const k=KEY_LINKS[e.id];if(!k)return"";return '<a href="'+k[1]+'" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-weight:700;font-size:14px;text-decoration:none;margin:2px 0 8px"><span class="ms" style="font-size:16px">open_in_new</span>احصل على مفتاح مجاني من '+k[0]+'</a>';} /* Shortcuts: Ctrl+K search, Ctrl+, settings, Ctrl+Shift+N new chat, Alt+1..5 engines, Esc close */ document.addEventListener("keydown",e=>{  if(e.key==="Escape"){document.querySelectorAll(".overlay.open").forEach(o=>o.classList.remove("open"));$("drawer").classList.remove("open");$("dialog").classList.remove("open");}  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();$("historyBtn").click();setTimeout(()=>{const s=$("histSearch");if(s)s.focus();},60);}  if((e.ctrlKey||e.metaKey)&&e.key===","){e.preventDefault();syncSettingsUI();openOverlay("settingsOverlay");}  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="n"){e.preventDefault();newChat();}  if(e.altKey&&/^[1-5]$/.test(e.key)){e.preventDefault();selectEngine(ENGINES[+e.key-1]);}}); /* Drawer message search */ (function(){const panel=document.querySelector("#drawer .panel");const s=document.createElement("input");  s.id="histSearch";s.className="field";s.placeholder="ابحث في المحادثات… (Ctrl+K)";s.style.marginBottom="12px";  s.oninput=()=>{const q=s.value.trim();document.querySelectorAll(".histItem").forEach(it=>{    it.style.display=!q||it.textContent.includes(q)?"":"none";});};  panel.insertBefore(s,$("histList"));})(); window.addEventListener("offline",()=>toast("انقطع الاتصال بالإنترنت")); window.addEventListener("online",()=>toast("عاد الاتصال بالإنترنت")); speech("أهلاً بك في MIDO AI 👋",4000);
 </script>
 </body>
 </html>
