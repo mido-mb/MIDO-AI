@@ -196,7 +196,7 @@ label.fl{font-weight:700;font-size:14px;display:block;margin-bottom:6px}
 }
 @media (min-width:901px){#stage{height:100dvh;border-radius:0 0 0 32px}#chatCol{border-radius:0}}
 @media (prefers-reduced-motion:reduce){.spark{animation:none}}
-/* Screenshot match: flat stage, small blended character, dark top buttons, English engine labels */ #stage{background:var(--stage)} #stage .glow,.spark{display:none} #charVideo,#charImg{width:min(52%,420px);height:min(72%,620px);inset:auto;bottom:6%;inset-inline:0;margin:auto;border-radius:28px;background:#fff} .stageBtn{width:46px;height:46px;background:rgba(0,58,86,.48)} .stageBtn:hover{background:rgba(0,58,86,.65)} .wordmark{background:rgba(0,58,86,.38);color:#fff;border-color:transparent;font-size:12px;padding:2px 9px;box-shadow:none} .wordmark i{color:#fff} .stageBottom{display:none} .eng{font-size:14px}.eng.active{background:var(--s2);color:var(--text)} .eng.active:after{background:var(--accent)} .avatar{display:none} .row.ai .bubble{border-radius:18px}.row.user .bubble{border-radius:18px;background:#00AEEF} .who{background:none;padding:0;font-size:14px} #composer{border-color:color-mix(in srgb,var(--accent) 70%,transparent);background:var(--s1)} #send{background:var(--s2)} @media(max-width:900px){#chatCol{margin-top:0;box-shadow:none;border-radius:0}} </style>
+/* Screenshot match: flat stage, small blended character, dark top buttons, English engine labels */ #stage{background:var(--stage)} #stage .glow,.spark{display:none} #charVideo,#charImg{width:min(52%,420px);height:min(72%,620px);inset:auto;bottom:6%;inset-inline:0;margin:auto;border-radius:28px;background:#fff}#charImg{background:transparent;border-radius:0;width:min(46%,380px);height:min(62%,560px)} .stageBtn{width:46px;height:46px;background:rgba(0,58,86,.48)} .stageBtn:hover{background:rgba(0,58,86,.65)} .wordmark{background:rgba(0,58,86,.38);color:#fff;border-color:transparent;font-size:12px;padding:2px 9px;box-shadow:none} .wordmark i{color:#fff} .stageBottom{display:none} .eng{font-size:14px}.eng.active{background:var(--s2);color:var(--text)} .eng.active:after{background:var(--accent)} .avatar{display:none} .row.ai .bubble{border-radius:18px}.row.user .bubble{border-radius:18px;background:#00AEEF} .who{background:none;padding:0;font-size:14px} #composer{border-color:color-mix(in srgb,var(--accent) 70%,transparent);background:var(--s1)} #send{background:var(--s2)} @media(max-width:900px){#chatCol{margin-top:0;box-shadow:none;border-radius:0}} </style>
 </head>
 <body data-theme="amoled">
 <div id="app">
@@ -390,7 +390,7 @@ function speech(text,ms){const s=$("speech");s.textContent=text;s.classList.add(
   clearTimeout(s._t);s._t=setTimeout(()=>s.classList.remove("on"),ms||3500);}
 function setState(s){$("stateBadge").textContent=STATES[s]||s;
   const v=$("charVideo"),im=$("charImg");im.src=img(engine,s);v.poster=img(engine,"idle");
-  if(settings.anim&&!settings.reduceMotion){im.style.display="none";v.style.display="block";
+  if(settings.anim&&!settings.reduceMotion&&s!=="idle"){im.style.display="none";v.style.display="block";
     const src=vid(engine,s);if(!v.src.endsWith(src.split("/").pop()))v.src=src;
     v.play().catch(()=>{v.style.display="none";im.style.display="block"});
   }else{v.pause();v.style.display="none";im.style.display="block";}}
