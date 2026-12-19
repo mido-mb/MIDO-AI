@@ -13,7 +13,7 @@
    Color.kt/Theme.kt palettes, Type.kt Tajawal, CharacterStage.kt,
    ChatComponents.kt, ChatScreen.kt, SettingsScreen.kt, AuthScreen.kt.
    Only responsive change: wide = chat RIGHT, stage LEFT. */
-:root{--accent:#0BB4F6;--accentSoft:#17B7F9;--tint:#C6E7FF;--stage:#0BB4F6;--stageRatio:.5;
+:root{--accent:#0BB4F6;--accentSoft:#17B7F9;--tint:#C6E7FF;--stage:#0BB4F6;--stageRatio:.32;
  --s0:#F2F7FC;--s1:#FFFFFF;--s2:#E7F0F9;--s3:#D6E6F6;--outline:#B3C8DE;--outline2:#D3E1EF;
  --text:#071A2E;--text2:#3E5A78;--text3:#6A84A0;--errBg:#FEE2E2;--errBorder:#FCA5A5;--err:#DC2626;--fs:1}
 body[data-theme=dark]{--s0:#071A2E;--s1:#0A2340;--s2:#0F2D4E;--s3:#153860;--outline:#27476B;--outline2:#1A3757;
@@ -196,9 +196,9 @@ label.fl{font-weight:700;font-size:14px;display:block;margin-bottom:6px}
 }
 @media (min-width:901px){#stage{height:100dvh;border-radius:0 0 0 32px}#chatCol{border-radius:0}}
 @media (prefers-reduced-motion:reduce){.spark{animation:none}}
-</style>
+/* Screenshot match: flat stage, small blended character, dark top buttons, English engine labels */ #stage{background:var(--stage)} #stage .glow,.spark{display:none} #charVideo,#charImg{width:min(52%,420px);height:min(72%,620px);inset:auto;bottom:6%;inset-inline:0;margin:auto;mix-blend-mode:multiply} .stageBtn{width:46px;height:46px;background:rgba(0,58,86,.48)} .stageBtn:hover{background:rgba(0,58,86,.65)} .wordmark{background:rgba(0,58,86,.38);color:#fff;border-color:transparent;font-size:12px;padding:2px 9px;box-shadow:none} .wordmark i{color:#fff} .stageBottom{display:none} .eng{font-size:14px}.eng.active{background:var(--s2);color:var(--text)} .eng.active:after{background:var(--accent)} .avatar{display:none} .row.ai .bubble{border-radius:18px}.row.user .bubble{border-radius:18px;background:#00AEEF} .who{background:none;padding:0;font-size:14px} #composer{border-color:color-mix(in srgb,var(--accent) 70%,transparent);background:var(--s1)} #send{background:var(--s2)} @media(max-width:900px){#chatCol{margin-top:0;box-shadow:none;border-radius:0}} </style>
 </head>
-<body data-theme="light">
+<body data-theme="amoled">
 <div id="app">
   <section id="chatCol" aria-label="المحادثة"><div class="sheetInner">
     <div id="enginesWrap"><nav id="engines" aria-label="اختيار المحرك"></nav></div>
@@ -207,7 +207,7 @@ label.fl{font-weight:700;font-size:14px;display:block;margin-bottom:6px}
     <div id="composerWrap"><form id="composer">
       <textarea id="input" rows="1" aria-label="رسالتك"></textarea>
       <div class="toolbar">
-        <button class="tool" type="button" id="attachBtn" title="إرفاق صورة"><span class="ms">attach_file</span></button>
+        <button class="tool" type="button" id="imageBtn" title="إرفاق صورة"><span class="ms">image</span></button><button class="tool" type="button" id="attachBtn" title="إرفاق ملف"><span class="ms">attach_file</span></button>
         <button class="tool" type="button" id="micBtn" title="إدخال صوتي"><span class="ms">mic</span></button>
         <div class="spacer"></div>
         <button id="send" type="submit" title="إرسال الرسالة" aria-label="إرسال الرسالة"><span class="ms fill">send</span></button>
@@ -369,9 +369,9 @@ const DIALECTS={fusha:"استخدم لغة عربية فصحى معاصرة وم
  white:"تحدث بلهجة بيضاء ودية عفوية ومحبية وبسيطة وسلسة."};
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem("mido-web-"+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){localStorage.setItem("mido-web-"+k,JSON.stringify(v))}};
-let settings=Object.assign({theme:"light",accent:"#0BB4F6",font:1,stageRatio:.5,anim:true,newClips:true,
+let settings=Object.assign({theme:"amoled",accent:"#0BB4F6",font:1,stageRatio:.32,anim:true,newClips:true,
  reduceMotion:false,rounds:1,memory:true,mode:"balanced",dialect:"fusha",voice:false,temp:.7,
- worker:"https://k.mido11mb.workers.dev",keys:{}},store.get("settings2",{}));
+ worker:"https://k.mido11mb.workers.dev",keys:{}},store.get("settings3",{}));
 let engine=ENGINES.find(e=>e.id===store.get("engine","gemini"))||ENGINES[0];
 let history=store.get("history-"+engine.id,[]),session=store.get("session",null),user=null,busy=false;
 function vid(e,s){return RAW+"/raw/char_"+e.asset+"_"+s+(settings.newClips?"_new":"")+".mp4"}
@@ -382,7 +382,7 @@ function dialog(title,text,ok,cb){$("dlgTitle").textContent=title;$("dlgText").t
   $("dlgOk").textContent=ok||"تأكيد";dlgCb=cb;$("dialog").classList.add("open");}
 $("dlgCancel").onclick=()=> $("dialog").classList.remove("open");
 $("dlgOk").onclick=()=>{$("dialog").classList.remove("open");if(dlgCb)dlgCb();};
-function saveSettings(){store.set("settings2",settings);applySettings();}
+function saveSettings(){store.set("settings3",settings);applySettings();}
 function applySettings(){document.body.dataset.theme=settings.theme;
   const r=document.documentElement.style;r.setProperty("--accent",settings.accent);
   r.setProperty("--fs",settings.font);r.setProperty("--stageRatio",settings.stageRatio);}
@@ -401,7 +401,7 @@ function renderEngines(){$("engines").innerHTML="";
     b.onclick=()=>selectEngine(e);$("engines").appendChild(b);});
   document.documentElement.style.setProperty("--stage",engine.color);
   $("charName").textContent=engine.id==="group"?"محادثة جماعية":engine.ar+" · "+engine.name;
-  $("input").placeholder="اكتب رسالتك إلى "+engine.ar+"…";}
+  $("input").placeholder="اكتب رسالتك أو سؤالك لـ MIDO AI...";}
 function selectEngine(e){engine=e;store.set("engine",e.id);history=store.get("history-"+e.id,[]);
   renderEngines();renderMsgs();setState("idle");speech("أهلاً! أنا "+e.ar+" 👋");}
 function bubble(role,text,we){
@@ -409,9 +409,9 @@ function bubble(role,text,we){
   if(role==="ai"){const a=document.createElement("img");a.className="avatar";a.src=img(we,"idle");a.alt="";row.appendChild(a);}
   const b=document.createElement("div");b.className="bubble";b.style.setProperty("--ec",we.color);
   if(role==="ai"){const w=document.createElement("span");w.className="who";
-    w.innerHTML='<span class="ms">'+we.icon+'</span>'+we.ar+" · "+we.name+'<span class="dot"></span>';b.appendChild(w);
+    w.innerHTML='<span class="ms">'+we.icon+'</span>'+we.name+'<span class="dot"></span>';b.appendChild(w);
     b.appendChild(document.createElement("br"));}
-  b.appendChild(document.createTextNode(text));
+  if(role==="user"){const h=document.createElement("span");h.className="who";h.style.color="#fff";h.textContent="📌 مهمة لـ "+we.name+":";b.appendChild(h);b.appendChild(document.createElement("br"));}b.appendChild(document.createTextNode(text));
   if(role==="ai"){const acts=document.createElement("div");acts.className="acts";
     const cp=document.createElement("button");cp.innerHTML='<span class="ms">content_copy</span>';cp.title="نسخ";
     cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(text);toast("تم النسخ");};
@@ -610,7 +610,7 @@ $("drawerScrim").onclick=()=> $("drawer").classList.remove("open");
 $("stage").addEventListener("click",e=>{if(e.target.closest("button"))return;
   setState("explaining");speech(["أهلاً بك! 👋","كيف أقدر أساعدك اليوم؟","اسألني أي شيء ✨"][Math.floor(Math.random()*3)]);
   setTimeout(()=>setState("idle"),3500);});
-$("attachBtn").onclick=()=>toast("إرفاق الصور متاح في تطبيق Android حالياً");
+$("imageBtn").onclick=$("attachBtn").onclick=()=>toast("إرفاق الصور متاح في تطبيق Android حالياً");
 $("micBtn").onclick=()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!SR){toast("الإدخال الصوتي غير مدعوم في هذا المتصفح");return;}
   const r=new SR();r.lang="ar";setState("listening");speech("أستمع إليك… 🎤");
