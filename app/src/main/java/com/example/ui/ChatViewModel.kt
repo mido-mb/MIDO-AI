@@ -2216,6 +2216,27 @@ class ChatViewModel @JvmOverloads constructor(
 
     fun leaveServerMode() = securePreferences.clearServerSession()
 
+    /**
+     * Deactivates the code for this account on the server first, then clears
+     * the local session. If the server cannot be reached the session stays,
+     * so the person can retry instead of believing the code was unlinked
+     * while its seat is still taken.
+     */
+    suspend fun deactivateServerCode(): Result<Unit> {
+        if (!ServerConfig.isConfigured) {
+            return Result.failure(Exception("وضع السيرفر مازال ما تجهّزش في هذي النسخة."))
+        }
+        val session = activeServerSession()
+            ?: return Result.failure(Exception("ما كانش تفعيل خدام في حسابك ذرك."))
+        val user = Firebase.auth.currentUser
+            ?: return Result.failure(Exception("سجّل دخولك بـ Google الأول، ومن بعد ألغي التفعيل."))
+        val idToken = runCatching { user.getIdToken(false).await().token }.getOrNull()
+            ?: return Result.failure(Exception("ما قدرتش نتحقق من حسابك ذرك. تأكد من الإنترنت وعاود جرّب."))
+        return ServerModeClient().deactivate(session.token, idToken).onSuccess {
+            securePreferences.clearServerSession()
+        }
+    }
+
     suspend fun testConnection(engine: AiEngine, apiKeyOverride: String? = null): Result<String> {
         val key = apiKeyOverride?.trim()?.takeIf { it.isNotEmpty() }
             ?: securePreferences.getApiKey(engine)
