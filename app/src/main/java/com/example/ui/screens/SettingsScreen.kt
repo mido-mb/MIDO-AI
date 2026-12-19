@@ -1122,6 +1122,82 @@ fun SettingsScreen(
                         }
                     }
 
+                    // Server mode. A code is checked by Mido's server, which
+                    // calls the providers with keys that never reach a phone.
+                    // Own keys still win per engine, so this only fills the
+                    // engines a person hasn't set up themselves.
+                    val serverSession by viewModel.serverSession.collectAsStateWithLifecycle()
+                    var serverCode by remember { mutableStateOf("") }
+                    var serverMessage by remember { mutableStateOf<String?>(null) }
+                    var serverBusy by remember { mutableStateOf(false) }
+                    SettingsSectionCard(
+                        title = "كود التفعيل",
+                        icon = Icons.Outlined.CloudSync
+                    ) {
+                        val active = viewModel.activeServerSession()
+                        if (active != null) {
+                            Text(
+                                text = "وضع السيرفر خدام في حسابك 🌹 التطبيق يكلم سيرفر ميدو، وما تحتاج حتى مفتاح. الحدود هي حدود المحركات المجانية والسيرفر المجاني برك، وإذا دخلت مفاتيحك أنت في محرك، مفاتيحك هي اللي تخدم في هذاك المحرك.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.testTag("server_mode_active")
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.leaveServerMode()
+                                    serverMessage = "خرجت من وضع السيرفر. التطبيق يرجع لمفاتيحك أنت برك."
+                                },
+                                modifier = Modifier.testTag("server_mode_leave")
+                            ) { Text("الخروج من وضع السيرفر") }
+                        } else {
+                            Text(
+                                text = "إذا عطاك ميدو كود، اكتبو هنا والتطبيق يولي يخدم وحدو بلا ما تدخل حتى مفتاح وبلا ملف. المفاتيح تبقى في السيرفر وما توصلش لتلفونك، والكود مربوط بحسابك وعندو حدّ يومي، ويقدر يتحبس في أي وقت. إذا عندك مفاتيحك، خليهم كيما هوما، ما تحتاجش هذا.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                            OutlinedTextField(
+                                value = serverCode,
+                                onValueChange = { serverCode = it.take(64) },
+                                label = { Text("كود التفعيل") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("server_code_field")
+                            )
+                            Button(
+                                enabled = !serverBusy && serverCode.isNotBlank(),
+                                onClick = {
+                                    serverBusy = true
+                                    serverMessage = null
+                                    scope.launch {
+                                        val result = viewModel.redeemServerCode(serverCode)
+                                        serverBusy = false
+                                        serverMessage = result.fold(
+                                            onSuccess = { "تم التفعيل 🌹 التطبيق خدام ذرك بلا مفاتيح." },
+                                            onFailure = { it.message ?: "الكود هذا ما خدمش." }
+                                        )
+                                        if (result.isSuccess) serverCode = ""
+                                    }
+                                },
+                                modifier = Modifier.testTag("server_code_button")
+                            ) { Text(if (serverBusy) "راني نتحقق…" else "تفعيل الكود") }
+                        }
+                        serverMessage?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.stageBlue
+                                ),
+                                modifier = Modifier.testTag("server_code_message")
+                            )
+                        }
+                        if (serverSession == null) {
+                            Text(
+                                text = "الوضع الحالي: مفاتيحك أنت، مشفرة في حسابك.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                    }
+
                     // Personal greeting codes. These show a message and nothing
                     // else: no keys, no quota, no other account, no fake tier.
                     var greetingCode by remember { mutableStateOf("") }

@@ -1,0 +1,7 @@
+# Secrets never belong in git, even by accident.
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+.wrangler/
+node_modules/

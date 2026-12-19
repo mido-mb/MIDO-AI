@@ -9,6 +9,7 @@ import com.example.data.model.AppAccentColor
 import com.example.data.model.AppFontScale
 import com.example.data.model.AppThemeMode
 import com.example.data.model.LanguageDialect
+import com.example.data.remote.ServerSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -367,7 +368,40 @@ class SecurePreferences(
         return if (key.length <= 8) "••••••••" else key.take(4) + "••••••••" + key.takeLast(4)
     }
 
+    // ---- Server mode -----------------------------------------------------
+    // The token lives encrypted beside the keys, so clearApiKeysOnly() wipes
+    // it on sign-out and the next person on this phone inherits nothing.
+    private val _serverSession = MutableStateFlow(loadServerSession())
+    val serverSession: StateFlow<ServerSession?> = _serverSession.asStateFlow()
+
+    private fun loadServerSession(): ServerSession? =
+        securePrefs.getString(KEY_SERVER_SESSION, null)
+            ?.let { runCatching { keyCipher.decrypt(it) }.getOrNull() }
+            ?.let { ServerSession.fromJson(it) }
+
+    fun saveServerSession(session: ServerSession) {
+        securePrefs.edit().putString(KEY_SERVER_SESSION, keyCipher.encrypt(session.toJson())).apply()
+        _serverSession.value = session
+    }
+
+    fun clearServerSession() {
+        securePrefs.edit().remove(KEY_SERVER_SESSION).apply()
+        _serverSession.value = null
+    }
+
+    /** A session only counts for the account it was redeemed by. */
+    fun serverSessionFor(uid: String?): ServerSession? =
+        _serverSession.value?.takeIf { it.isUsableFor(uid) }
+
+    /**
+     * Whether an engine can answer at all: the person's own key, or a server
+     * session that covers that engine. Callers gate chat on this, so server
+     * mode doesn't need a second path through the ViewModel.
+     */
     fun hasKeyForEngine(engine: AiEngine): Boolean {
+        if (engine != AiEngine.GROUP &&
+            _serverSession.value?.let { it.expiresAtMillis > System.currentTimeMillis() && it.allows(engine.id) } == true
+        ) return true
         return when (engine) {
             AiEngine.GEMINI -> _hasGeminiKey.value
             AiEngine.GROQ -> _hasGroqKey.value
@@ -436,6 +470,7 @@ class SecurePreferences(
         _hasGroqKey.value = false
         _hasOpenRouterKey.value = false
         _hasCohereKey.value = false
+        _serverSession.value = null
     }
 
     /**
@@ -511,6 +546,7 @@ class SecurePreferences(
         _themeMode.value = AppThemeMode.NAVY
         _accentColor.value = AppAccentColor.CYAN
         _fontScale.value = AppFontScale.MEDIUM
+        _serverSession.value = null
     }
 
     fun keyOwner(engine: AiEngine): AiEngine = engine
@@ -617,6 +653,7 @@ class SecurePreferences(
         private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
         private const val KEY_VAULT_PASSPHRASE = "enc_vault_passphrase"
         private const val KEY_SETTINGS_UPDATED_AT = "settings_updated_at"
+        private const val KEY_SERVER_SESSION = "enc_server_session"
         private const val KEY_VAULT_PROMPT_DECLINED = "vault_prompt_declined"
 
         const val MIN_DISCUSSION_ROUNDS = 0

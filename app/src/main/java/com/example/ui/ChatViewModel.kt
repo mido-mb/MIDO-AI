@@ -27,7 +27,13 @@ import com.example.data.model.EngineActivity
 import com.example.data.model.LanguageDialect
 import com.example.data.remote.GeminiStreamingClient
 import com.example.data.remote.OpenAiCompatibleStreamingClient
+import com.example.data.remote.ServerConfig
+import com.example.data.remote.ServerModeClient
+import com.example.data.remote.ServerSession
 import com.example.data.remote.StreamEvent
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.tasks.await
 import com.example.data.repository.ChatRepository
 import com.example.data.update.UpdateInfo
 import com.example.data.update.UpdateManager
@@ -1484,7 +1490,15 @@ class ChatViewModel @JvmOverloads constructor(
         val buffer = StringBuilder()
         var outcome = TurnOutcome()
 
-        val apiKey = securePreferences.getApiKey(engine)
+        // A person's own key always wins, so nobody who set one up notices
+        // any change. Only an engine without a key falls back to the server
+        // token, and only for the account that redeemed the code.
+        val ownKey = securePreferences.getApiKey(engine)
+        val session = if (ownKey.isNullOrBlank() && ServerConfig.isConfigured) {
+            securePreferences.serverSessionFor(currentUserId)?.takeIf { it.allows(engine.id) }
+        } else null
+        val apiKey = ownKey?.takeIf { it.isNotBlank() } ?: session?.token
+        val serverBaseUrl = session?.let { ServerConfig.WORKER_BASE_URL }
         val modelId = securePreferences.getModelForEngine(engine)
         val flow = if (engine == AiEngine.GEMINI) {
             geminiClient.streamChat(
@@ -1492,7 +1506,8 @@ class ChatViewModel @JvmOverloads constructor(
                 modelId = modelId,
                 systemPrompt = systemPrompt,
                 history = history,
-                temperature = temperature.value
+                temperature = temperature.value,
+                serverBaseUrl = serverBaseUrl
             )
         } else {
             openAiClient.streamChat(
@@ -1501,7 +1516,8 @@ class ChatViewModel @JvmOverloads constructor(
                 modelId = modelId,
                 systemPrompt = systemPrompt,
                 history = history,
-                temperature = temperature.value
+                temperature = temperature.value,
+                serverBaseUrl = serverBaseUrl
             )
         }
         securePreferences.recordEngineRequest(engine)
@@ -2173,6 +2189,32 @@ class ChatViewModel @JvmOverloads constructor(
         const val LAUGH_TIMEOUT_MS = 4_500L
         const val TYPING_IDLE_MS = 2_800L
     }
+
+    val serverSession: StateFlow<ServerSession?> = securePreferences.serverSession
+
+    fun activeServerSession(): ServerSession? =
+        securePreferences.serverSessionFor(currentUserId)
+
+    /**
+     * Redeems a code with the server. The Firebase ID token proves who is
+     * asking; the server verifies it and hands back a token for this account
+     * only, so the code itself isn't kept on the phone.
+     */
+    suspend fun redeemServerCode(code: String): Result<ServerSession> {
+        if (!ServerConfig.isConfigured) {
+            return Result.failure(Exception("وضع السيرفر مازال ما تجهّزش في هذي النسخة."))
+        }
+        val user = Firebase.auth.currentUser
+            ?: return Result.failure(Exception("سجّل دخولك بـ Google الأول، ومن بعد اكتب الكود."))
+        val idToken = runCatching { user.getIdToken(false).await().token }.getOrNull()
+            ?: return Result.failure(Exception("ما قدرتش نتحقق من حسابك ذرك. تأكد من الإنترنت وعاود جرّب."))
+        return ServerModeClient().redeem(code, idToken).onSuccess { session ->
+            securePreferences.saveServerSession(session)
+            securePreferences.setOnboardingCompleted(true)
+        }
+    }
+
+    fun leaveServerMode() = securePreferences.clearServerSession()
 
     suspend fun testConnection(engine: AiEngine, apiKeyOverride: String? = null): Result<String> {
         val key = apiKeyOverride?.trim()?.takeIf { it.isNotEmpty() }

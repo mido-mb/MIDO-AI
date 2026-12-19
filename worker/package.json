@@ -1,0 +1,1 @@
+{"description":"MIDO AI server mode: codes in, provider keys never out.","name":"mido-ai-worker","private":true,"scripts":{"deploy":"wrangler deploy","dev":"wrangler dev","test":"node --test"},"type":"module"}
