@@ -1141,13 +1141,44 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.testTag("server_mode_active")
                             )
+                            var showDeactivateDialog by remember { mutableStateOf(false) }
                             OutlinedButton(
-                                onClick = {
-                                    viewModel.leaveServerMode()
-                                    serverMessage = "خرجت من وضع السيرفر. التطبيق يرجع لمفاتيحك أنت برك."
-                                },
-                                modifier = Modifier.testTag("server_mode_leave")
-                            ) { Text("الخروج من وضع السيرفر") }
+                                enabled = !serverBusy,
+                                onClick = { showDeactivateDialog = true },
+                                modifier = Modifier.testTag("server_mode_deactivate")
+                            ) { Text(if (serverBusy) "راني نلغي التفعيل…" else "إلغاء التفعيل") }
+                            if (showDeactivateDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showDeactivateDialog = false },
+                                    title = { Text("إلغاء التفعيل؟") },
+                                    text = {
+                                        Text("راح ينحى ربط الكود بحسابك من السيرفر، ويتمسح التفعيل من تلفونك، ويرجع التطبيق يطلب كود ولا مفاتيحك أنت. الكود ما يتحرقش ويقدر يتعاود استعمالو من جديد.")
+                                    },
+                                    confirmButton = {
+                                        Button(
+                                            onClick = {
+                                                showDeactivateDialog = false
+                                                serverBusy = true
+                                                serverMessage = null
+                                                scope.launch {
+                                                    val result = viewModel.deactivateServerCode()
+                                                    serverBusy = false
+                                                    serverMessage = result.fold(
+                                                        onSuccess = { "تلغى التفعيل 🌹 الكود تحرر ويقدر يتعاود استعمالو." },
+                                                        onFailure = { it.message ?: "ما قدرناش نلغيو التفعيل ذرك." }
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("server_mode_deactivate_confirm")
+                                        ) { Text("إلغاء التفعيل") }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showDeactivateDialog = false }) {
+                                            Text("رجوع")
+                                        }
+                                    }
+                                )
+                            }
                         } else {
                             Text(
                                 text = "إذا عطاك ميدو كود، اكتبو هنا والتطبيق يولي يخدم وحدو بلا ما تدخل حتى مفتاح وبلا ملف. المفاتيح تبقى في السيرفر وما توصلش لتلفونك، والكود مربوط بحسابك وعندو حدّ يومي، ويقدر يتحبس في أي وقت. إذا عندك مفاتيحك، خليهم كيما هوما، ما تحتاجش هذا.",
