@@ -751,6 +751,40 @@ export async function handleRequest(request, env) {
 
 export default {
   fetch(request, env) {
-    return handleRequest(request, env);
+    return withCors(request, env);
   },
 };
+
+// CORS for the MIDO AI website (web/ on GitHub Pages). Android ignores these
+// headers; secrets and all routes above are unchanged. Redeploy the Worker
+// for this to take effect on the live endpoint.
+const CORS_ORIGINS = new Set([
+  "https://mido-mb.github.io",
+  "http://localhost:8000",
+  "http://127.0.0.1:8000",
+]);
+function corsHeaders(request) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !CORS_ORIGINS.has(origin)) return {};
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+}
+async function withCors(request, env) {
+  const headers = corsHeaders(request);
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers });
+  }
+  const response = await handleRequest(request, env);
+  const merged = new Headers(response.headers);
+  for (const [key, value] of Object.entries(headers)) merged.set(key, value);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: merged,
+  });
+}
