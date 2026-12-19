@@ -106,4 +106,34 @@ class ServerModeClient {
                 }
             }
         }
+
+    /**
+     * Removes this account's activation on the server: the code is unlinked
+     * from the signed-in Firebase account and the seat is freed, so the same
+     * code can be redeemed again. The Firebase ID token proves who is
+     * asking; the server token proves which code the activation came from.
+     */
+    suspend fun deactivate(serverToken: String, firebaseIdToken: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                check(ServerConfig.isConfigured) { "وضع السيرفر مازال ما تجهّزش." }
+                val request = Request.Builder()
+                    .url(ServerConfig.WORKER_BASE_URL.trimEnd('/') + "/deactivate")
+                    .addHeader("Authorization", "Bearer $firebaseIdToken")
+                    .addHeader("X-Mido-Token", serverToken)
+                    .addHeader("Content-Type", "application/json")
+                    .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                httpClient.newCall(request).execute().use { res ->
+                    if (!res.isSuccessful) {
+                        val text = res.body?.string().orEmpty()
+                        val json = runCatching { JSONObject(text) }.getOrNull()
+                        throw IOException(
+                            json?.optString("error")?.takeIf { it.isNotBlank() }
+                                ?: "ما قدرناش نلغيو التفعيل ذرك. تأكد من الإنترنت وعاود جرّب."
+                        )
+                    }
+                }
+            }
+        }
 }
