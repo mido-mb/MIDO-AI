@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MIDO AI — ميدو</title>
+<meta name="description" content="MIDO AI — مساعد ذكاء اصطناعي عربي بأربع شخصيات: Gemini وGroq وOpenRouter وNemotron/Cohere">
+<meta name="theme-color" content="#0b1020">
+<link rel="icon" href="https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/app/src/main/res/drawable/char_gemini_idle_new.png">
+<style>
+:root{--bg:#0b1020;--panel:#141b33;--panel2:#1a2342;--text:#f2f5ff;--muted:#a9b4d6;--accent:#2196f3;--line:#2a3560;--user:#1e88e5;--radius:18px;--font:16px}
+body.light{--bg:#eef2fb;--panel:#fff;--panel2:#e7edfb;--text:#14203f;--muted:#5b6b92;--line:#c9d4f2}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;background:radial-gradient(1000px 600px at 85% -10%,color-mix(in srgb,var(--accent) 35%,transparent),transparent),var(--bg);color:var(--text);font-size:var(--font)}
+button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer}
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:10px 16px;background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header img{width:44px;height:44px;border-radius:50%;object-fit:cover;border:2px solid var(--accent)}
+header h1{font-size:20px;margin:0}header small{color:var(--muted);display:block}
+.spacer{flex:1}.hbtn{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:9px 13px}.hbtn:hover{border-color:var(--accent)}
+main{display:grid;grid-template-columns:minmax(430px,1.15fr) minmax(340px,.85fr);gap:16px;max-width:1500px;margin:0 auto;padding:16px;align-items:start}
+/* Wide screens (RTL): first grid column is on the RIGHT = chat; second = characters on the LEFT. */
+.card{background:color-mix(in srgb,var(--panel) 94%,transparent);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+#chatCard{display:flex;flex-direction:column;height:calc(100dvh - 112px);min-height:520px}
+#engines{display:flex;gap:8px;flex-wrap:wrap;padding:12px;border-bottom:1px solid var(--line)}
+.eng{display:flex;align-items:center;gap:8px;background:var(--panel2);border:2px solid transparent;border-radius:999px;padding:6px 12px 6px 8px}
+.eng img{width:34px;height:34px;border-radius:50%;object-fit:cover}.eng.active{border-color:var(--c)}.eng small{color:var(--muted);display:block;font-size:11px}
+#msgs{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;scroll-behavior:smooth}
+.msg{max-width:86%;padding:11px 14px;border-radius:16px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
+.msg.user{align-self:flex-start;background:var(--user);color:#fff;border-bottom-right-radius:4px}
+.msg.ai{align-self:flex-end;background:var(--panel2);border:1px solid var(--line);border-bottom-left-radius:4px}
+.msg.err{align-self:center;background:#5b1d24;color:#ffd7dc;border:1px solid #a33;max-width:95%}
+.msg .meta{display:block;font-size:11px;opacity:.75;margin-bottom:4px}
+#typing{display:none;padding:0 16px 8px;color:var(--muted)}#typing.on{display:block}
+#composer{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line)}
+#input{flex:1;resize:none;min-height:48px;max-height:140px;background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px}
+#send{background:var(--accent);color:#fff;border:0;border-radius:14px;padding:0 22px;font-weight:700}#send:disabled{opacity:.5}
+#charCard{position:sticky;top:82px;text-align:center;padding-bottom:14px}
+#stage{position:relative;background:radial-gradient(420px 320px at 50% 35%,color-mix(in srgb,var(--accent) 45%,transparent),transparent 70%)}
+#charVideo,#charImg{width:100%;max-height:56dvh;object-fit:contain;display:block}
+#charImg{display:none}#stateBadge{position:absolute;inset-inline-start:12px;top:12px;background:#0009;color:#fff;padding:5px 11px;border-radius:999px;font-size:13px}
+#charName{margin:10px 0 2px;font-size:24px}#charDesc{color:var(--muted);margin:0 14px 10px;line-height:1.7}
+.thumbs{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;padding:0 10px}
+.thumb{background:none;border:3px solid transparent;border-radius:16px;padding:2px}.thumb img{width:64px;height:64px;object-fit:cover;border-radius:13px;display:block}.thumb.active{border-color:var(--c)}
+.panel{padding:16px;margin-top:16px}.panel h2{margin:0 0 10px;font-size:18px}.panel p{color:var(--muted);line-height:1.7}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.grow{flex:1}
+input[type=text],input[type=password],input[type=url],select,textarea.field{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px}
+.primary{background:var(--accent);color:#fff;border:0;border-radius:12px;padding:11px 18px;font-weight:700}.ghost{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:11px 16px}
+.status{font-size:14px;color:var(--muted);line-height:1.8}.ok{color:#3ddc84}.bad{color:#ff8a94}
+dialog{border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--text);width:min(620px,94vw);max-height:90dvh;overflow:auto;padding:20px}
+dialog::backdrop{background:#000a}label{display:block;margin:14px 0 6px;font-weight:600}.hint{font-size:13px;color:var(--muted);line-height:1.6}
+footer{text-align:center;color:var(--muted);padding:6px 16px 22px;font-size:13px}footer a{color:var(--accent)}
+@media (max-width:900px){main{grid-template-columns:1fr;padding:10px;gap:10px}#charWrap{order:-1}#charCard{position:static}#charVideo,#charImg{max-height:38dvh}#chatCard{height:auto;min-height:62dvh}#msgs{min-height:300px}header h1{font-size:17px}.msg{max-width:94%}}
+@media (prefers-reduced-motion:reduce){#msgs{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header>
+  <img src="https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/app/src/main/res/drawable/char_gemini_idle_new.png" alt="MIDO AI">
+  <div><h1>MIDO AI</h1><small>مساعدك العربي بأربع شخصيات</small></div>
+  <div class="spacer"></div>
+  <button class="hbtn" id="newChatBtn" type="button">＋ محادثة جديدة</button>
+  <button class="hbtn" id="settingsBtn" type="button">⚙️ الإعدادات</button>
+</header>
+<main>
+  <!-- Chat: right column on wide screens -->
+  <section class="card" id="chatCard" aria-label="المحادثة">
+    <div id="engines" role="tablist" aria-label="اختيار المحرك"></div>
+    <div id="msgs" aria-live="polite"></div>
+    <div id="typing">✍️ <span id="typingName"></span> يكتب الآن…</div>
+    <form id="composer">
+      <textarea id="input" rows="1" placeholder="اكتب رسالتك هنا… (Enter للإرسال، Shift+Enter لسطر جديد)" aria-label="رسالتك"></textarea>
+      <button id="send" type="submit">إرسال ➤</button>
+    </form>
+  </section>
+  <!-- Characters + account: left column on wide screens, on top on mobile -->
+  <div id="charWrap">
+    <section class="card" id="charCard" aria-label="الشخصية">
+      <div id="stage"><span id="stateBadge">😌 جاهز</span>
+        <video id="charVideo" autoplay muted loop playsinline></video>
+        <img id="charImg" alt="شخصية MIDO AI">
+      </div>
+      <h2 id="charName"></h2><p id="charDesc"></p>
+      <div class="thumbs" id="thumbs"></div>
+    </section>
+    <section class="card panel" aria-label="الحساب والتفعيل">
+      <h2>🔐 الحساب والتفعيل</h2>
+      <p>سجّل الدخول بـ Google ثم فعّل كودك لاستخدام محركات MIDO AI عبر الخادم، تماماً كما في تطبيق Android. أو ضع مفاتيح API الخاصة بك من الإعدادات.</p>
+      <div class="row"><button class="primary" id="loginBtn" type="button">تسجيل الدخول بـ Google</button>
+      <button class="ghost" id="logoutBtn" type="button" hidden>تسجيل الخروج</button></div>
+      <label for="code">كود التفعيل</label>
+      <div class="row"><input class="grow" id="code" type="text" dir="ltr" placeholder="MIDO-XXXX-XXXX" autocomplete="off">
+      <button class="primary" id="redeemBtn" type="button">تفعيل</button></div>
+      <p class="status" id="authStatus">غير مسجّل الدخول.</p>
+    </section>
+  </div>
+</main>
+<footer>MIDO AI © mido-mb — <a href="https://github.com/mido-mb/MIDO-AI">المشروع على GitHub</a> · نسخة الويب ترافق تطبيق Android وتُحدَّث معه.</footer>
+<dialog id="settings">
+  <h2 style="margin-top:0">⚙️ الإعدادات</h2>
+  <label>المظهر</label><select id="setTheme"><option value="dark">داكن 🌙</option><option value="light">فاتح ☀️</option></select>
+  <label>حجم الخط: <span id="fontVal"></span></label><input type="range" id="setFont" min="14" max="20" step="1" style="width:100%">
+  <label>الإبداع (Temperature): <span id="tempVal"></span></label><input type="range" id="setTemp" min="0" max="1.5" step="0.1" style="width:100%">
+  <label><input type="checkbox" id="setVoice"> 🔊 قراءة الردود صوتياً</label>
+  <label><input type="checkbox" id="setAnim"> 🎬 فيديوهات الشخصيات المتحركة</label>
+  <label>شخصية المساعد (System prompt)</label><textarea class="field" id="setSystem" rows="3"></textarea>
+  <label>رابط خادم MIDO (Worker)</label><input type="url" id="setWorker" dir="ltr">
+  <p class="hint">مفاتيح API الخاصة بك (اختياري — تُحفظ في متصفحك فقط ولا تُرسل إلا للمزوّد):</p>
+  <label>Gemini API key</label><input type="password" id="key-gemini" dir="ltr" autocomplete="off">
+  <label>Groq API key</label><input type="password" id="key-groq" dir="ltr" autocomplete="off">
+  <label>OpenRouter API key</label><input type="password" id="key-openrouter" dir="ltr" autocomplete="off">
+  <label>Cohere API key (Nemotron)</label><input type="password" id="key-cohere" dir="ltr" autocomplete="off">
+  <div class="row" style="margin-top:18px">
+    <button class="primary" id="saveSettings" type="button">حفظ</button>
+    <button class="ghost" id="exportBtn" type="button">⬇️ تصدير المحادثة</button>
+    <button class="ghost" id="clearBtn" type="button">🗑️ مسح المحادثة</button>
+    <button class="ghost" id="closeSettings" type="button">إغلاق</button>
+  </div>
+</dialog>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script>
+"use strict";
+/* MIDO AI web — mirrors the Android app. Keep engines/models/characters in sync with
+   app/src/main/java/com/example/data/model/ChatModels.kt on every update (app + website together). */
+const RAW="https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/app/src/main/res";
+const ENGINES=[
+ {id:"gemini",asset:"gemini",name:"Gemini",ar:"جيميناي",model:"gemini-3.5-flash-lite",color:"#2196F3",desc:"الشخصية الزرقاء الذكية من Google — متوازنة وسريعة في الفهم والكتابة."},
+ {id:"groq",asset:"groq",name:"Groq",ar:"غروك",model:"openai/gpt-oss-120b",color:"#FF9800",desc:"الشخصية البرتقالية الخارقة السرعة — ردود فورية بلا انتظار."},
+ {id:"openrouter",asset:"openrouter",name:"OpenRouter",ar:"أوبن راوتر",model:"openrouter/free",color:"#9C27B0",desc:"الشخصية البنفسجية المبدعة — بوابتك إلى نماذج كثيرة."},
+ {id:"cohere",asset:"nemotron",name:"Nemotron / Cohere",ar:"نيموترون",model:"command-r-08-2024",color:"#4CAF50",desc:"الشخصية الخضراء الهادئة (Cohere) — دقيقة في الشرح والتلخيص."}
+];
+const STATES={idle:"😌 جاهز",thinking:"🤔 يفكّر…",explaining:"💬 يشرح لك",listening:"👂 يستمع إليك"};
+const DEFAULT_SYSTEM="أنت MIDO AI، مساعد ذكاء اصطناعي ودود يتحدث العربية أساساً. أجب بلغة المستخدم، بوضوح واختصار مفيد، واستخدم التنسيق عند الحاجة.";
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem("mido-web-"+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){localStorage.setItem("mido-web-"+k,JSON.stringify(v))}};
+let settings=Object.assign({theme:"dark",font:16,temp:0.7,voice:false,anim:true,system:DEFAULT_SYSTEM,worker:"https://k.mido11mb.workers.dev",keys:{}},store.get("settings",{}));
+let engine=ENGINES.find(e=>e.id===store.get("engine","gemini"))||ENGINES[0];
+let history=store.get("history-"+engine.id,[]);
+let session=store.get("session",null);
+let user=null,busy=false;
+function vid(e,s){return RAW+"/raw/char_"+e.asset+"_"+s+"_new.mp4"}
+function img(e,s){return RAW+"/drawable/char_"+e.asset+"_"+s+"_new.png"}
+function setState(s){
+  $("stateBadge").textContent=STATES[s]||s;
+  const v=$("charVideo"),im=$("charImg");
+  im.src=img(engine,s==="listening"?"idle":s);v.poster=img(engine,"idle");
+  if(settings.anim){im.style.display="none";v.style.display="block";
+    if(!v.src.endsWith("_"+s+"_new.mp4")||!v.src.includes(engine.asset))v.src=vid(engine,s);
+    v.play().catch(()=>{v.style.display="none";im.style.display="block"});
+  }else{v.pause();v.style.display="none";im.style.display="block";}
+}
+function renderEngines(){
+  $("engines").innerHTML="";$("thumbs").innerHTML="";
+  ENGINES.forEach(e=>{
+    const b=document.createElement("button");b.type="button";b.className="eng"+(e===engine?" active":"");
+    b.style.setProperty("--c",e.color);b.setAttribute("role","tab");
+    b.innerHTML='<img src="'+img(e,"idle")+'" alt=""><span><b>'+e.name+'</b><small>'+e.model+'</small></span>';
+    b.onclick=()=>selectEngine(e);$("engines").appendChild(b);
+    const t=document.createElement("button");t.type="button";t.className="thumb"+(e===engine?" active":"");
+    t.style.setProperty("--c",e.color);t.title=e.name;
+    t.innerHTML='<img src="'+img(e,"idle")+'" alt="'+e.name+'">';t.onclick=()=>selectEngine(e);$("thumbs").appendChild(t);
+  });
+  document.documentElement.style.setProperty("--accent",engine.color);
+  $("charName").textContent=engine.ar+" · "+engine.name;$("charDesc").textContent=engine.desc;
+}
+function selectEngine(e){engine=e;store.set("engine",e.id);history=store.get("history-"+e.id,[]);renderEngines();renderMsgs();setState("idle");}
+function addMsg(role,text,save){
+  const d=document.createElement("div");d.className="msg "+role;
+  if(role==="ai"){const m=document.createElement("span");m.className="meta";m.textContent=engine.name+" · "+engine.model;d.appendChild(m);}
+  d.appendChild(document.createTextNode(text));$("msgs").appendChild(d);$("msgs").scrollTop=$("msgs").scrollHeight;
+  if(save!==false&&(role==="user"||role==="ai")){history.push({role:role,text:text});history=history.slice(-60);store.set("history-"+engine.id,history);}
+  return d;
+}
+function renderMsgs(){$("msgs").innerHTML="";
+  if(!history.length)addMsg("ai","أهلاً بك في MIDO AI 👋 أنا "+engine.ar+". سجّل الدخول وفعّل كودك، أو ضع مفتاح API الخاص بك في الإعدادات، ثم اسألني أي شيء!",false);
+  else history.forEach(m=>addMsg(m.role,m.text,false));}
+function applySettings(){document.body.classList.toggle("light",settings.theme==="light");
+  document.documentElement.style.setProperty("--font",settings.font+"px");}
+function providerBody(){
+  const msgs=history.slice(-20).map(m=>({role:m.role==="ai"?"assistant":"user",content:m.text}));
+  if(engine.id==="gemini")return{model:engine.model,systemInstruction:{parts:[{text:settings.system}]},
+    contents:msgs.map(m=>({role:m.role==="assistant"?"model":"user",parts:[{text:m.content}]})),
+    generationConfig:{temperature:settings.temp}};
+  return{model:engine.model,messages:[{role:"system",content:settings.system}].concat(msgs),temperature:settings.temp};
+}
+function extractText(data){
+  if(!data)return"";
+  const g=data.candidates&&data.candidates[0]&&data.candidates[0].content;
+  if(g&&g.parts)return g.parts.map(p=>p.text||"").join("");
+  const c=data.choices&&data.choices[0];
+  if(c)return (c.message&&c.message.content)||c.text||"";
+  if(data.message&&Array.isArray(data.message.content))return data.message.content.map(p=>p.text||"").join("");
+  return data.text||data.output_text||"";
+}
+async function callAI(){
+  const body=providerBody();
+  if(session&&session.token&&session.expiresAt>Date.now()&&(!session.engines||!session.engines.length||session.engines.includes(engine.id))){
+    const r=await fetch(settings.worker.replace(/\/$/,"")+"/ai/"+engine.id,{method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.token},body:JSON.stringify(body)});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(data.error||("خطأ الخادم "+r.status));
+    return extractText(data);
+  }
+  const key=(settings.keys||{})[engine.id];
+  if(!key)throw new Error("لا يوجد تفعيل نشط ولا مفتاح API لهذا المحرك. سجّل الدخول بـ Google وفعّل كودك، أو أضف مفتاحك من ⚙️ الإعدادات.");
+  let url,headers={"Content-Type":"application/json"};
+  if(engine.id==="gemini")url="https://generativelanguage.googleapis.com/v1beta/models/"+engine.model+":generateContent?key="+encodeURIComponent(key);
+  else if(engine.id==="groq"){url="https://api.groq.com/openai/v1/chat/completions";headers.Authorization="Bearer "+key;}
+  else if(engine.id==="openrouter"){url="https://openrouter.ai/api/v1/chat/completions";headers.Authorization="Bearer "+key;}
+  else{url="https://api.cohere.com/v2/chat";headers.Authorization="Bearer "+key;}
+  const r=await fetch(url,{method:"POST",headers:headers,body:JSON.stringify(body)});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error((data.error&&data.error.message)||data.message||("خطأ "+r.status));
+  return extractText(data);
+}
+function autoGrow(){const i=$("input");i.style.height="auto";i.style.height=Math.min(i.scrollHeight,140)+"px";}
+async function send(text){
+  if(busy||!text.trim())return;busy=true;$("send").disabled=true;
+  addMsg("user",text.trim());$("input").value="";autoGrow();
+  setState("thinking");$("typingName").textContent=engine.ar;$("typing").classList.add("on");
+  try{
+    const reply=await callAI();
+    if(!reply)throw new Error("وصل رد فارغ من المحرك. حاول مرة أخرى.");
+    setState("explaining");addMsg("ai",reply);
+    if(settings.voice&&"speechSynthesis" in window){const u=new SpeechSynthesisUtterance(reply);u.lang="ar";speechSynthesis.cancel();speechSynthesis.speak(u);}
+    setTimeout(()=>setState("idle"),6000);
+  }catch(err){
+    setState("idle");let m=String((err&&err.message)||err);
+    if(/Failed to fetch|NetworkError/i.test(m))m="تعذّر الاتصال بالخادم (قد يحتاج Worker إلى تحديث CORS وإعادة نشر). جرّب مفتاح API الخاص بك من الإعدادات مؤقتاً.";
+    addMsg("err","⚠️ "+m,false);
+  }finally{busy=false;$("send").disabled=false;$("typing").classList.remove("on");$("input").focus();}
+}
+/* Firebase Google login + activation — same flow as Android (AuthHelper + Worker /redeem).
+   Config mirrors app/google-services.json (public Firebase identifiers, not secrets).
+   TODO(owner): register a Web app in Firebase console and add this site's domain to
+   Authentication > Settings > Authorized domains, then replace appId if needed. */
+function authStatus(){
+  let s=user?("مسجّل كـ "+(user.displayName||user.email||user.uid)):"غير مسجّل الدخول.";
+  if(session&&session.expiresAt>Date.now())s+=' · <span class="ok">التفعيل نشط حتى '+new Date(session.expiresAt).toLocaleDateString("ar")+"</span>";
+  else if(session)s+=' · <span class="bad">انتهى التفعيل — فعّل كوداً جديداً.</span>';
+  $("authStatus").innerHTML=s;$("loginBtn").hidden=!!user;$("logoutBtn").hidden=!user;
+}
+let auth=null;
+try{
+  firebase.initializeApp({apiKey:"AIzaSyC9gm5HdyNXPQokwKHE0qnq9lY-YLQMdwk",
+    authDomain:"gen-lang-client-0502526601.firebaseapp.com",projectId:"gen-lang-client-0502526601",
+    storageBucket:"gen-lang-client-0502526601.firebasestorage.app",messagingSenderId:"623451271808",
+    appId:"1:623451271808:android:b8c1880eec572ccdcdec65"});
+  auth=firebase.auth();
+  auth.onAuthStateChanged(u=>{user=u;authStatus();});
+}catch(e){$("authStatus").textContent="تعذّر تحميل Firebase: "+e.message;}
+$("loginBtn").onclick=async()=>{
+  if(!auth)return;
+  try{await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());}
+  catch(e){addMsg("err","⚠️ فشل تسجيل الدخول: "+e.message+" (تأكد أن نطاق الموقع مضاف في Firebase Authorized domains)",false);}
+};
+$("logoutBtn").onclick=async()=>{if(auth)await auth.signOut();session=null;store.set("session",null);authStatus();};
+$("redeemBtn").onclick=async()=>{
+  const code=$("code").value.trim();
+  if(!user){addMsg("err","⚠️ سجّل الدخول بـ Google أولاً، ثم فعّل الكود.",false);return;}
+  if(!code){addMsg("err","⚠️ أدخل كود التفعيل.",false);return;}
+  $("redeemBtn").disabled=true;
+  try{
+    const idToken=await user.getIdToken();
+    const r=await fetch(settings.worker.replace(/\/$/,"")+"/redeem",{method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+idToken},body:JSON.stringify({code:code})});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok||!data.token)throw new Error(data.error||("فشل التفعيل "+r.status));
+    session={token:data.token,uid:user.uid,expiresAt:data.expiresAt,engines:data.engines||[]};
+    store.set("session",session);$("code").value="";authStatus();setState("explaining");
+    addMsg("ai","🎉 تم التفعيل بنجاح! يمكنك الآن الدردشة مع كل الشخصيات.",false);
+    setTimeout(()=>setState("idle"),5000);
+  }catch(e){
+    let m=String((e&&e.message)||e);
+    if(/Failed to fetch|NetworkError/i.test(m))m="تعذّر الوصول إلى خادم التفعيل (CORS/إعادة نشر Worker قد تكون لازمة).";
+    addMsg("err","⚠️ "+m,false);
+  }finally{$("redeemBtn").disabled=false;}
+};
+/* Settings */
+function openSettings(){
+  $("setTheme").value=settings.theme;$("setFont").value=settings.font;$("fontVal").textContent=settings.font+"px";
+  $("setTemp").value=settings.temp;$("tempVal").textContent=settings.temp;
+  $("setVoice").checked=settings.voice;$("setAnim").checked=settings.anim;
+  $("setSystem").value=settings.system;$("setWorker").value=settings.worker;
+  ENGINES.forEach(e=>{$("key-"+e.id).value=(settings.keys||{})[e.id]||"";});
+  $("settings").showModal();
+}
+$("settingsBtn").onclick=openSettings;
+$("closeSettings").onclick=()=> $("settings").close();
+$("setFont").oninput=e=> $("fontVal").textContent=e.target.value+"px";
+$("setTemp").oninput=e=> $("tempVal").textContent=e.target.value;
+$("saveSettings").onclick=()=>{
+  settings.theme=$("setTheme").value;settings.font=+$("setFont").value;settings.temp=+$("setTemp").value;
+  settings.voice=$("setVoice").checked;settings.anim=$("setAnim").checked;
+  settings.system=$("setSystem").value.trim()||DEFAULT_SYSTEM;
+  settings.worker=$("setWorker").value.trim()||settings.worker;
+  settings.keys={};ENGINES.forEach(e=>{const v=$("key-"+e.id).value.trim();if(v)settings.keys[e.id]=v;});
+  store.set("settings",settings);applySettings();setState("idle");$("settings").close();
+};
+$("clearBtn").onclick=()=>{history=[];store.set("history-"+engine.id,history);renderMsgs();};
+$("newChatBtn").onclick=()=>{history=[];store.set("history-"+engine.id,history);renderMsgs();$("input").focus();};
+$("exportBtn").onclick=()=>{
+  const txt=history.map(m=>(m.role==="user"?"أنا: ":engine.name+": ")+m.text).join("\n\n");
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/plain;charset=utf-8"}));
+  a.download="mido-ai-chat.txt";a.click();URL.revokeObjectURL(a.href);
+};
+$("composer").onsubmit=e=>{e.preventDefault();send($("input").value);};
+$("input").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send(e.target.value);}});
+$("input").addEventListener("input",autoGrow);
+$("input").addEventListener("focus",()=>{if(!busy)setState("listening");});
+$("input").addEventListener("blur",()=>{if(!busy)setState("idle");});
+applySettings();renderEngines();renderMsgs();setState("idle");authStatus();
+</script>
+</body>
+</html>
