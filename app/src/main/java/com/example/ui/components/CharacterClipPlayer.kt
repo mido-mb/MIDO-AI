@@ -74,17 +74,28 @@ internal data class ResolvedCharacterClip(
 internal fun resolveCharacterClip(
     context: Context,
     engine: AiEngine,
-    state: CharacterState
+    state: CharacterState,
+    useNewVideos: Boolean = true
 ): ResolvedCharacterClip? {
     val target = if (engine == AiEngine.GROUP) AiEngine.GEMINI else engine
 
     val clipPrefix = if (target == AiEngine.COHERE) "nemotron" else target.id
 
-    fun lookup(clipState: CharacterState): Int = context.resources.getIdentifier(
-        "char_${clipPrefix}_${clipState.clipName}",
-        "raw",
-        context.packageName
-    )
+    fun lookup(clipState: CharacterState): Int {
+        if (useNewVideos) {
+            val fresh = context.resources.getIdentifier(
+                "char_${clipPrefix}_${clipState.clipName}_new",
+                "raw",
+                context.packageName
+            )
+            if (fresh != 0) return fresh
+        }
+        return context.resources.getIdentifier(
+            "char_${clipPrefix}_${clipState.clipName}",
+            "raw",
+            context.packageName
+        )
+    }
 
     val exact = lookup(state)
     if (exact != 0) return ResolvedCharacterClip(exact, state)
@@ -96,10 +107,11 @@ internal fun resolveCharacterClip(
 @Composable
 internal fun rememberResolvedCharacterClip(
     engine: AiEngine,
-    state: CharacterState
+    state: CharacterState,
+    useNewVideos: Boolean = true
 ): ResolvedCharacterClip? {
     val context = LocalContext.current
-    return remember(context, engine, state) { resolveCharacterClip(context, engine, state) }
+    return remember(context, engine, state, useNewVideos) { resolveCharacterClip(context, engine, state, useNewVideos) }
 }
 
 /**
@@ -590,14 +602,16 @@ internal fun rememberCharacterPlaybacks(
 
 @Composable
 internal fun rememberCharacterClips(
-    playbacks: Map<AiEngine, CharacterPlayback>
+    playbacks: Map<AiEngine, CharacterPlayback>,
+    useNewVideos: Boolean = true
 ): Map<AiEngine, ResolvedCharacterClip?> {
     val clips = mutableMapOf<AiEngine, ResolvedCharacterClip?>()
     for (engine in AiEngine.individualEngines) {
         clips[engine] = key(engine) {
             rememberResolvedCharacterClip(
                 engine = engine,
-                state = playbacks[engine]?.state ?: CharacterState.NORMAL
+                state = playbacks[engine]?.state ?: CharacterState.NORMAL,
+                useNewVideos = useNewVideos
             )
         }
     }
