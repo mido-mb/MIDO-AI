@@ -165,6 +165,19 @@ export function codeUsableFor(record, uid, nowMs) {
   return (record.uids ?? []).includes(uid);
 }
 
+// Deactivation frees the seat instead of burning the code: removing the uid
+// unlinks this account, the old server token stops working on the next AI
+// call (codeUsableFor re-checks the record), and the code can be redeemed
+// again by this person or someone else.
+export function removeUidFromRecord(record, uid) {
+  const uids = record?.uids ?? [];
+  if (!record || !uids.includes(uid)) return { record, removed: false };
+  return {
+    record: { ...record, uids: uids.filter((u) => u !== uid) },
+    removed: true,
+  };
+}
+
 export function tokenExpiry(record, nowMs) {
   const own = nowMs + TOKEN_LIFETIME_MS;
   return record?.expiresAt ? Math.min(own, record.expiresAt) : own;
@@ -473,6 +486,38 @@ async function handleRedeem(request, env) {
   });
 }
 
+async function handleDeactivate(request, env) {
+  const kv = env.MIDO_KV;
+  const now = Date.now();
+
+  let uid;
+  try {
+    uid = await verifyFirebaseIdToken(bearer(request), env.FIREBASE_PROJECT_ID);
+  } catch {
+    return fail(ERR.serverError, 502); // Google's keys were unreachable
+  }
+  if (!uid) return fail(ERR.notSignedIn, 401);
+
+  // Both proofs must agree: the Firebase token says who is asking, and the
+  // server token says which code their activation came from. Nobody can
+  // unlink somebody else's account by guessing a code.
+  const claims = await verifyToken(request.headers.get("x-mido-token"), env.TOKEN_SECRET, now);
+  if (!claims || claims.uid !== uid) return fail(ERR.badToken, 401);
+
+  const uidCheck = await checkAndIncrement(kv, [
+    { key: `rl:deactivate:uid:${uid}:${utcHour(now)}`, limit: REDEEM_UID_LIMIT_PER_HOUR, ttlSeconds: 2 * 60 * 60 },
+  ]);
+  if (!uidCheck.ok) return fail(ERR.tooManyTries, 429);
+
+  const record = await getRecord(kv, claims.ch);
+  const { record: updated, removed } = removeUidFromRecord(record, uid);
+  if (removed) await kv.put(codeKey(claims.ch), JSON.stringify(updated));
+
+  // Idempotent: deactivating twice, or after an admin already unlinked the
+  // seat, still succeeds and the code stays reusable.
+  return json({ ok: true, deactivated: true, codeReusable: true });
+}
+
 async function handleAi(request, env, url, engine, geminiRoute) {
   const kv = env.MIDO_KV;
   const now = Date.now();
@@ -667,6 +712,10 @@ export async function handleRequest(request, env) {
     if (path === "/redeem") {
       if (request.method !== "POST") return fail(ERR.methodNotAllowed, 405);
       return await handleRedeem(request, env);
+    }
+    if (path === "/deactivate") {
+      if (request.method !== "POST") return fail(ERR.methodNotAllowed, 405);
+      return await handleDeactivate(request, env);
     }
 
     if (path.startsWith("/admin/")) {
