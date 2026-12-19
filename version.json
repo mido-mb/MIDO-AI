@@ -3,6 +3,6 @@
   "versionName": "17.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v17.apk",
   "apkSha256": "164275701958e8aa2a99cda0d0e4e66fbb287b43a94e3c083028c3426d9eef48",
-  "changelog": "Web: API key links above each field, shortcuts, history search, regenerate, key visibility",
+  "changelog": "Web: PWA manifest",
   "mandatory": false
 }
