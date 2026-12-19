@@ -1,8 +1,8 @@
 {
-  "versionCode": 13,
-  "versionName": "13.0",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v13.apk",
-  "apkSha256": "c4025bb400c44b50a4682e958d4685c977b8b08ed1b84c8662ed0e50131256e0",
-  "changelog": "Update 13 (version 13.0)",
+  "versionCode": 14,
+  "versionName": "14.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v14.apk",
+  "apkSha256": "82baf0e3e2b873620ac4d67129db65f6043b6cc04e93b9bfcd8709b5e9df8892",
+  "changelog": "Update 14 (version 14.0)",
   "mandatory": false
 }
