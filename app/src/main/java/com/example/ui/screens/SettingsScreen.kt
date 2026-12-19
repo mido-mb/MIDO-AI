@@ -150,6 +150,7 @@ fun SettingsScreen(
     val dailyRequests by viewModel.securePreferences.dailyRequests.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val characterAnimationEnabled by viewModel.characterAnimationEnabled.collectAsStateWithLifecycle()
+    val useNewCharacterVideos by viewModel.useNewCharacterVideos.collectAsStateWithLifecycle()
     val reduceMotionSetting by viewModel.reduceMotionSetting.collectAsStateWithLifecycle()
     val discussionRounds by viewModel.securePreferences.discussionRounds.collectAsStateWithLifecycle()
     val temperature by viewModel.temperature.collectAsStateWithLifecycle()
@@ -643,6 +644,13 @@ fun SettingsScreen(
                             checked = characterAnimationEnabled,
                             onCheckedChange = { viewModel.securePreferences.setCharacterAnimationEnabled(it) },
                             testTag = "character_clips_switch"
+                        )
+                        SettingsSwitchRow(
+                            title = "الفيديوهات الجديدة",
+                            description = "تشغيلها يعرض فيديوهات الشخصية الجديدة، وإطفاؤها يرجّع الفيديوهات الأصلية كما كانت.",
+                            checked = useNewCharacterVideos,
+                            onCheckedChange = { viewModel.securePreferences.setUseNewCharacterVideos(it) },
+                            testTag = "new_character_videos_switch"
                         )
 
                         SettingsSwitchRow(
