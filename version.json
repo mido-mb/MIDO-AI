@@ -1,8 +1,8 @@
 {
-  "versionCode": 14,
-  "versionName": "14.0",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v14.apk",
-  "apkSha256": "82baf0e3e2b873620ac4d67129db65f6043b6cc04e93b9bfcd8709b5e9df8892",
-  "changelog": "Update 14 (version 14.0)",
+  "versionCode": 15,
+  "versionName": "15.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v15.apk",
+  "apkSha256": "46bd5ad5abc033e87d2f3544fa69d7c847bbabe0f735165ce41ff3aa25c33bae",
+  "changelog": "Merge pull request #6 from mido-mb/server-mode",
   "mandatory": false
 }
