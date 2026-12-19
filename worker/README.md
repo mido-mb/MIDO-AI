@@ -17,6 +17,7 @@
 |---|---|
 | `GET /health` | يقولك باللي السيرفر حي |
 | `POST /redeem` | يبدل كود بـtoken، لازم تسجيل دخول Firebase |
+| `POST /deactivate` | ينحي ربط الكود بحساب المستخدم ويحرر المقعد، الكود يرجع يخدم من جديد |
 | `POST /ai/gemini/models/{model}:streamGenerateContent?alt=sse` | Gemini (وكاين تاني `:generateContent`) |
 | `POST /ai/groq/chat/completions` | Groq |
 | `POST /ai/openrouter/chat/completions` | OpenRouter |
