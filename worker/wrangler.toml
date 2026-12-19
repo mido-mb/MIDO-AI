@@ -15,8 +15,4 @@ id = "REPLACE_WITH_KV_NAMESPACE_ID"
 [vars]
 # Taken from app/google-services.json (project_id). It is not a secret.
 FIREBASE_PROJECT_ID = "gen-lang-client-0502526601"
-# Hard ceiling for everybody together, per UTC day. 800 is deliberate:
-# every AI call writes one global KV counter, and Cloudflare's free KV
-# plan allows 1,000 writes a day, leaving headroom for codes and tries.
-# No per-person cap. Raise it only on a paid plan.
-GLOBAL_DAILY_LIMIT = "800"
+# No app-side cap: provider limits and Cloudflare's free tier are the ceiling.

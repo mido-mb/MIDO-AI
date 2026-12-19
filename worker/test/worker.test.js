@@ -34,7 +34,7 @@ function fakeKv() {
   };
 }
 const makeEnv = (extra = {}) => ({
-  MIDO_KV: fakeKv(), FIREBASE_PROJECT_ID: PROJECT, GLOBAL_DAILY_LIMIT: "800", ...DUMMY, ...extra,
+  MIDO_KV: fakeKv(), FIREBASE_PROJECT_ID: PROJECT, ...DUMMY, ...extra,
 });
 
 // --- a real RSA key, so Firebase verification is tested for real -----------
@@ -300,7 +300,7 @@ test("revoking stops the next AI call, not the next token", async () => {
   assert.equal((await res.json()).error, ERR.codeStopped);
 });
 
-test("limits: no per-person cap, global cap, engine list, guess rate", async () => {
+test("limits: no app cap, engine list, guess rate", async () => {
   providerHandler = () => sse(["data: {}\n\n"]);
 
   const env = makeEnv();
@@ -318,14 +318,13 @@ test("limits: no per-person cap, global cap, engine list, guess rate", async () 
   assert.equal(gemini.status, 403);
   assert.equal((await gemini.json()).error, ERR.engineNotAllowed);
 
-  const env3 = makeEnv({ GLOBAL_DAILY_LIMIT: "1" });
+  const env3 = makeEnv();
   const made3 = (await createCode(env3, { label: "all", maxRedemptions: 5 })).data;
   const t1 = (await redeem(env3, made3.code, "u1")).data.token;
   const t2 = (await redeem(env3, made3.code, "u2")).data.token;
-  assert.equal((await groqCall(env3, t1)).status, 200);
-  const global = await groqCall(env3, t2);
-  assert.equal(global.status, 429);
-  assert.equal((await global.json()).error, ERR.globalLimit);
+  // no global cap either: two different people keep working side by side
+  for (let i = 0; i < 3; i++) assert.equal((await groqCall(env3, t1)).status, 200);
+  for (let i = 0; i < 3; i++) assert.equal((await groqCall(env3, t2)).status, 200);
 
   const env4 = makeEnv();
   let last;

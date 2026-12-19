@@ -12,7 +12,7 @@
 // Secrets (Worker secrets, never in this file, never in git):
 //   GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, COHERE_API_KEY,
 //   TOKEN_SECRET, ADMIN_SECRET
-// Vars: FIREBASE_PROJECT_ID, GLOBAL_DAILY_LIMIT
+// Vars: FIREBASE_PROJECT_ID
 // KV binding: MIDO_KV
 
 export const ENGINES = ["gemini", "groq", "openrouter", "cohere"];
@@ -24,7 +24,6 @@ const TOKEN_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const REDEEM_IP_LIMIT_PER_HOUR = 20;
 const REDEEM_UID_LIMIT_PER_HOUR = 10;
 const ADMIN_FAIL_LIMIT_PER_HOUR = 20;
-const DEFAULT_GLOBAL_DAILY_LIMIT = 800;
 
 const PROVIDERS = {
   groq: {
@@ -55,7 +54,6 @@ export const ERR = {
   codeStopped: "الكود تاعك ما عادش يخدم. كلم صاحب التطبيق.",
   engineNotAllowed: "المحرك هذا ما هوش داخل في الكود تاعك.",
   tooManyTries: "جرّبت بزاف مرات. استنى شوية وعاود.",
-  globalLimit: "السيرفر وصل للحد تاع اليوم. عاود غدوة إن شاء الله.",
   bodyTooLarge: "الرسالة كبيرة بزاف. نقص من الصور ولا من حجمها وعاود.",
   badRequest: "الطلب ما هوش صحيح.",
   badModel: "الموديل هذا ما هوش مقبول.",
@@ -131,16 +129,12 @@ export function engineAllowed(record, engine) {
   return engines.length === 0 || engines.includes(engine);
 }
 
-export function utcDay(nowMs) {
-  return new Date(nowMs).toISOString().slice(0, 10); // 2026-12-19
-}
-
 export function utcHour(nowMs) {
   return new Date(nowMs).toISOString().slice(0, 13); // 2026-12-19T01
 }
 
-// One decision for a set of counters, so we never burn a person's daily
-// quota on a request the global cap was going to refuse anyway.
+// One decision for a set of counters, used by the code-guess and admin
+// rate limits.
 // entries: [{count, limit}] -> {ok:true} | {ok:false, failedIndex}
 export function decideCounters(entries) {
   for (let i = 0; i < entries.length; i++) {
@@ -399,7 +393,6 @@ async function checkAndIncrement(kv, entries) {
 }
 
 const codeKey = (hash) => `code:${hash}`;
-const globalUsageKey = (day) => `usage:global:${day}`;
 
 async function getRecord(kv, hash) {
   const raw = await kv.get(codeKey(hash));
@@ -503,14 +496,8 @@ async function handleAi(request, env, url, engine, geminiRoute) {
   if (!body) return fail(ERR.badRequest, 400);
   if (engine !== "gemini" && !isValidChatModel(body.model)) return fail(ERR.badModel, 400);
 
-  const day = utcDay(now);
-  const globalLimit = Number(env.GLOBAL_DAILY_LIMIT) || DEFAULT_GLOBAL_DAILY_LIMIT;
-  // No per-person cap: the providers' own limits decide, plus the free
-  // Cloudflare ceiling below. One counter write per request.
-  const quota = await checkAndIncrement(kv, [
-    { key: globalUsageKey(day), limit: globalLimit, ttlSeconds: 2 * 24 * 60 * 60 },
-  ]);
-  if (!quota.ok) return fail(ERR.globalLimit, 429);
+  // No app-side cap: the providers' own limits decide. The code-guess and
+  // admin rate limits above stay in place.
 
   let upstreamUrl;
   const headers = { "content-type": "application/json" };
@@ -659,16 +646,10 @@ async function handleAdminRevoke(request, env) {
 
 async function handleAdminList(env) {
   const kv = env.MIDO_KV;
-  const day = utcDay(Date.now());
   const records = await listRecords(kv);
   const codes = records.map(({ record }) => publicRecord(record));
   codes.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
-  return json({
-    day,
-    globalTodayRequests: await readCounter(kv, globalUsageKey(day)),
-    globalDailyLimit: Number(env.GLOBAL_DAILY_LIMIT) || DEFAULT_GLOBAL_DAILY_LIMIT,
-    codes,
-  });
+  return json({ codes });
 }
 
 export async function handleRequest(request, env) {
