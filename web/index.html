@@ -6,7 +6,7 @@
 <title>MIDO AI — ميدو</title>
 <meta name="description" content="MIDO AI — مساعد ذكاء اصطناعي عربي بأربع شخصيات: Gemini وGroq وOpenRouter وNemotron/Cohere">
 <meta name="theme-color" content="#0b1020">
-<link rel="icon" href="https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/app/src/main/res/drawable/char_gemini_idle_new.png">
+<link rel="icon" href="https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/app/src/main/res/drawable/char_gemini_idle.png">
 <style>
 :root{--bg:#0b1020;--panel:#141b33;--panel2:#1a2342;--text:#f2f5ff;--muted:#a9b4d6;--accent:#2196f3;--line:#2a3560;--user:#1e88e5;--radius:18px;--font:16px}
 body.light{--bg:#eef2fb;--panel:#fff;--panel2:#e7edfb;--text:#14203f;--muted:#5b6b92;--line:#c9d4f2}
@@ -54,7 +54,7 @@ footer{text-align:center;color:var(--muted);padding:6px 16px 22px;font-size:13px
 </head>
 <body>
 <header>
-  <img src="https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/app/src/main/res/drawable/char_gemini_idle_new.png" alt="MIDO AI">
+  <img src="https://raw.githubusercontent.com/mido-mb/MIDO-AI/main/app/src/main/res/drawable/char_gemini_idle.png" alt="MIDO AI">
   <div><h1>MIDO AI</h1><small>مساعدك العربي بأربع شخصيات</small></div>
   <div class="spacer"></div>
   <button class="hbtn" id="newChatBtn" type="button">＋ محادثة جديدة</button>
@@ -138,7 +138,7 @@ let history=store.get("history-"+engine.id,[]);
 let session=store.get("session",null);
 let user=null,busy=false;
 function vid(e,s){return RAW+"/raw/char_"+e.asset+"_"+s+"_new.mp4"}
-function img(e,s){return RAW+"/drawable/char_"+e.asset+"_"+s+"_new.png"}
+function img(e,s){return RAW+"/drawable/char_"+e.asset+"_"+s+".png"}
 function setState(s){
   $("stateBadge").textContent=STATES[s]||s;
   const v=$("charVideo"),im=$("charImg");
