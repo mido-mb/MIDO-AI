@@ -45,6 +45,32 @@ data class ApiKeyVault(
     }
 }
 
+/**
+ * The real settings, saved to the signed-in account so a reinstall or a new
+ * phone brings them back. No keys in here: those stay encrypted in the vault.
+ */
+@Keep
+@IgnoreExtraProperties
+data class UserSettings(
+    val userId: String = "",
+    val selectedEngine: String = "",
+    val stageSizeRatio: Double = 0.5,
+    val characterAnimationEnabled: Boolean = true,
+    val reduceMotion: Boolean = false,
+    val temperature: Double = 0.7,
+    val languageDialect: String = "",
+    val discussionRounds: Long = 1,
+    val geminiModel: String = "",
+    val groqModel: String = "",
+    val openRouterModel: String = "",
+    val cohereModel: String = "",
+    val themeMode: String = "",
+    val accentColor: String = "",
+    val fontScale: String = "",
+    val updatedAtMillis: Long = 0,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 class UserKeysRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
@@ -204,6 +230,41 @@ class UserKeysRepository(
             Result.failure(e)
         }
     }
+
+    private fun settingsRef(userId: String) =
+        db.collection("users").document(userId).collection("settings").document(VAULT_ID)
+
+    suspend fun fetchSettings(userId: String): Result<UserSettings?> = try {
+        requireOwner(userId)
+        val snap = settingsRef(userId).get().await()
+        Result.success(if (snap.exists()) snap.toObject(UserSettings::class.java) else null)
+    } catch (e: CancellationException) { throw e }
+      catch (e: Exception) { Result.failure(e) }
+
+    suspend fun saveSettings(userId: String, s: UserSettings): Result<Unit> = try {
+        requireOwner(userId)
+        settingsRef(userId).set(mapOf(
+            "userId" to userId,
+            "selectedEngine" to s.selectedEngine.take(32),
+            "stageSizeRatio" to s.stageSizeRatio,
+            "characterAnimationEnabled" to s.characterAnimationEnabled,
+            "reduceMotion" to s.reduceMotion,
+            "temperature" to s.temperature,
+            "languageDialect" to s.languageDialect.take(32),
+            "discussionRounds" to s.discussionRounds,
+            "geminiModel" to s.geminiModel.take(200),
+            "groqModel" to s.groqModel.take(200),
+            "openRouterModel" to s.openRouterModel.take(200),
+            "cohereModel" to s.cohereModel.take(200),
+            "themeMode" to s.themeMode.take(32),
+            "accentColor" to s.accentColor.take(32),
+            "fontScale" to s.fontScale.take(32),
+            "updatedAtMillis" to s.updatedAtMillis,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) { throw e }
+      catch (e: Exception) { Result.failure(e) }
 
     companion object {
         const val VAULT_ID = "default"

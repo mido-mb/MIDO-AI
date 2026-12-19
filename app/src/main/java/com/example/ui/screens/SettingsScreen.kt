@@ -166,6 +166,10 @@ fun SettingsScreen(
     var showClearKeysDialog by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
     var dataStatus by remember { mutableStateOf<String?>(null) }
+    var keyFileExportCode by remember { mutableStateOf("") }
+    var keyFileImportCode by remember { mutableStateOf("") }
+    var keyFileStatus by remember { mutableStateOf<String?>(null) }
+    var pendingKeyFileText by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.securePreferences.refreshDailyTokens()
@@ -195,6 +199,49 @@ fun SettingsScreen(
                 "حُفظ ملف المحادثات والذاكرة في المكان الذي اخترته."
             } else {
                 "ما قدرناش نحفظ الملف. جرّب مكاناً آخر أو استعمل المشاركة."
+            }
+        }
+    }
+
+    // The key file stays on the phone: export writes ciphertext where the
+    // owner chooses, import only reads a file the person picks.
+    val exportKeyFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val text = viewModel.buildEncryptedKeyFile(keyFileExportCode)
+            val written = text != null && runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use {
+                        it.write(text.toByteArray(Charsets.UTF_8))
+                    } ?: error("no stream")
+                }
+            }.isSuccess
+            keyFileStatus = if (written) {
+                "تحفّظ الملف المشفر. ابعثو في الخاص لشخص واحد برك، والكود ابعثو وحدو."
+            } else {
+                "ما قدرناش نصنعو الملف. تأكد بلي عندك مفاتيح مدخلة والكود فيه 6 خانات على الأقل."
+            }
+        }
+    }
+
+    val importKeyFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            pendingKeyFileText = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use {
+                        it.readBytes().take(64_000).toByteArray().toString(Charsets.UTF_8)
+                    }
+                }
+            }.getOrNull()
+            keyFileStatus = if (pendingKeyFileText != null) {
+                "الملف واجد. اكتب الكود تاعو واضغط استيراد."
+            } else {
+                "ما قدرناش نقراو الملف هذا."
             }
         }
     }
@@ -1073,6 +1120,119 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Personal greeting codes. These show a message and nothing
+                    // else: no keys, no quota, no other account, no fake tier.
+                    var greetingCode by remember { mutableStateOf("") }
+                    var greetingMessage by remember { mutableStateOf<String?>(null) }
+                    SettingsSectionCard(
+                        title = "كود خاص",
+                        icon = Icons.Outlined.Key
+                    ) {
+                        OutlinedTextField(
+                            value = greetingCode,
+                            onValueChange = { greetingCode = it.filter { c -> c.isDigit() }.take(16) },
+                            label = { Text("اكتب الكود هنا") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth().testTag("greeting_code_field")
+                        )
+                        Button(
+                            onClick = {
+                                greetingMessage = when (greetingCode.trim()) {
+                                    "0561666045" -> "أهلا بيك يا هبة 🌹 لقد فعّلتي خيار العمل الفائق."
+                                    "05616660450" -> "تم التفعيل 🌹"
+                                    else -> "الكود هذا ما عرفتوش."
+                                }
+                            },
+                            modifier = Modifier.testTag("greeting_code_button")
+                        ) { Text("تفعيل") }
+                        greetingMessage?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.stageBlue
+                                ),
+                                modifier = Modifier.testTag("greeting_code_message")
+                            )
+                        }
+                        Text(
+                            text = "الكود رسالة شخصية برك، ما يفتح حتى مفتاح ولا رصيد. مفاتيحك تبقى تاعك ومشفرة في حسابك، وإعداداتك تتحفظ مع الحساب وترجع بعد أي إعادة تثبيت.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                    }
+
+                    SettingsSectionCard(
+                        title = "ملف المفاتيح المشفر",
+                        icon = Icons.Outlined.Key
+                    ) {
+                        Text(
+                            text = "التطبيق ما فيه حتى مفتاح. تقدر تصدّر مفاتيحك أنت في ملف واحد مشفر بكود تختارو ذرك، واللي يستورد الملف يكتب الكود فالمفاتيح يدخلو لحسابو هو ويتعاودو يتشفرو بكلمة السر تاعو. الملف ما يطلع لحتى بلاصة من التطبيق.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        OutlinedTextField(
+                            value = keyFileExportCode,
+                            onValueChange = { keyFileExportCode = it.take(64) },
+                            label = { Text("كود التصدير (تختارو أنت)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("key_file_export_code")
+                        )
+                        Text(
+                            text = "كود أرقام قصير ضعيف إذا تسرّب الملف، خاطر يتجرّب بسرعة. اختار كود أطول وما يكونش رقم تلفون معروف.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        Button(
+                            onClick = { exportKeyFileLauncher.launch("mido-ai-keys.json") },
+                            enabled = keyFileExportCode.length >= 6,
+                            modifier = Modifier.testTag("key_file_export_button")
+                        ) { Text("تصدير الملف المشفر") }
+                        OutlinedButton(
+                            onClick = { importKeyFileLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier.testTag("key_file_pick_button")
+                        ) { Text("اختيار ملف مفاتيح") }
+                        if (pendingKeyFileText != null) {
+                            OutlinedTextField(
+                                value = keyFileImportCode,
+                                onValueChange = { keyFileImportCode = it.take(64) },
+                                label = { Text("كود الملف") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("key_file_import_code")
+                            )
+                            Button(
+                                onClick = {
+                                    val count = pendingKeyFileText?.let {
+                                        viewModel.importEncryptedKeyFile(it, keyFileImportCode)
+                                    }
+                                    keyFileStatus = if (count != null) {
+                                        pendingKeyFileText = null
+                                        keyFileImportCode = ""
+                                        "دخلو $count مفاتيح لحسابك 🌹"
+                                    } else {
+                                        "الكود غالط ولا الملف مخسّر. ما تبدّل حتى مفتاح."
+                                    }
+                                },
+                                enabled = keyFileImportCode.isNotEmpty(),
+                                modifier = Modifier.testTag("key_file_import_button")
+                            ) { Text("استيراد") }
+                        }
+                        keyFileStatus?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.stageBlue,
+                                modifier = Modifier.testTag("key_file_status")
+                            )
+                        }
+                        Text(
+                            text = "كون صريح مع روحك: اللي عندو الملف والكود مع بعض عندو المفاتيح. ابعث الملف في الخاص لشخص واحد برك، وما تحطّوش في المستودع ولا في منشور عام.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
                     }
 
                     Box(

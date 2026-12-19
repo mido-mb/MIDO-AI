@@ -43,12 +43,11 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
-    match /users/{userId}/api_keys/{vaultId} {
-      allow get: if isOwner(userId) && isValidId(vaultId);
-      allow list: if isOwner(userId);
+    match /users/{userId}/api_keys/default {
+      allow get: if isOwner(userId);
+      allow list: if false;
 
       allow create: if isOwner(userId) &&
-                       isValidId(vaultId) &&
                        incoming().keys().hasAll(['userId', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
                          'userId',
@@ -62,7 +61,6 @@ service cloud.firestore {
                        isValidApiKeyVault(incoming());
 
       allow update: if isOwner(userId) &&
-                       isValidId(vaultId) &&
                        isValidApiKeyVault(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
@@ -74,7 +72,37 @@ service cloud.firestore {
                          'updatedAt'
                        ]);
 
-      allow delete: if isOwner(userId) && isValidId(vaultId);
+      allow delete: if isOwner(userId);
+    }
+
+    // Settings follow the account. Own document only, never listable.
+    match /users/{userId}/settings/default {
+      function isValidSettings(data) {
+        return data.userId == request.auth.uid &&
+               data.selectedEngine is string && data.selectedEngine.size() <= 32 &&
+               data.stageSizeRatio is number && data.temperature is number &&
+               data.characterAnimationEnabled is bool && data.reduceMotion is bool &&
+               data.languageDialect is string && data.languageDialect.size() <= 32 &&
+               data.discussionRounds is int && data.discussionRounds >= 0 && data.discussionRounds <= 2 &&
+               data.geminiModel is string && data.geminiModel.size() <= 200 &&
+               data.groqModel is string && data.groqModel.size() <= 200 &&
+               data.openRouterModel is string && data.openRouterModel.size() <= 200 &&
+               data.cohereModel is string && data.cohereModel.size() <= 200 &&
+               data.themeMode is string && data.themeMode.size() <= 32 &&
+               data.accentColor is string && data.accentColor.size() <= 32 &&
+               data.fontScale is string && data.fontScale.size() <= 32 &&
+               data.updatedAtMillis is int &&
+               data.updatedAt is timestamp && data.updatedAt <= request.time;
+      }
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create, update: if isOwner(userId) &&
+        incoming().keys().hasOnly(['userId','selectedEngine','stageSizeRatio',
+          'characterAnimationEnabled','reduceMotion','temperature','languageDialect',
+          'discussionRounds','geminiModel','groqModel','openRouterModel','cohereModel',
+          'themeMode','accentColor','fontScale','updatedAtMillis','updatedAt']) &&
+        isValidSettings(incoming());
+      allow delete: if isOwner(userId);
     }
   }
 }
