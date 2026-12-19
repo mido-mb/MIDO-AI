@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   handleRequest, signToken, verifyToken, hashCode, normalizeCode, generateCode,
-  decideRedeem, decideCounters, engineAllowed, codeUsableFor, parseGeminiRoute,
+  decideRedeem, decideCounters, engineAllowed, codeUsableFor, removeUidFromRecord, parseGeminiRoute,
   isValidChatModel, isValidGeminiModel, verifyFirebaseIdToken, validateFirebaseClaims,
   base64UrlEncode, sanitizeEngines, ERR,
 } from "../src/index.js";
@@ -233,6 +233,42 @@ test("redeem returns exactly the shape the app expects", async () => {
     assert.equal(r.res.status, 403);
     assert.deepEqual(r.data, { error: ERR.badCode });
   }
+});
+
+test("deactivation unlinks the account and frees the code for reuse", async () => {
+  const env = makeEnv();
+  const { data: made } = await createCode(env, { label: "deactivate", maxRedemptions: 1 });
+  const { data } = await redeem(env, made.code, "user-1");
+
+  // the seat is full for anyone else while user-1 holds it
+  assert.equal((await redeem(env, made.code, "user-2")).res.status, 403);
+
+  // somebody else's Firebase token cannot unlink user-1's activation
+  const wrong = await handleRequest(req("/deactivate", {
+    token: await firebaseToken("user-2"),
+    headers: { "x-mido-token": data.token },
+  }), env);
+  assert.equal(wrong.status, 401);
+
+  const res = await handleRequest(req("/deactivate", {
+    token: await firebaseToken("user-1"),
+    headers: { "x-mido-token": data.token },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, deactivated: true, codeReusable: true });
+
+  // the old server token no longer reaches a provider
+  assert.equal((await groqCall(env, data.token)).status, 403);
+
+  // and the same code works again, for another account this time
+  assert.equal((await redeem(env, made.code, "user-2")).res.status, 200);
+
+  assert.deepEqual(removeUidFromRecord({ uids: ["a", "b"] }, "a"), {
+    record: { uids: ["b"] },
+    removed: true,
+  });
+  assert.equal(removeUidFromRecord({ uids: ["b"] }, "a").removed, false);
+  assert.equal(removeUidFromRecord(null, "a").removed, false);
 });
 
 test("empty engines means all four, and a code's own expiry caps the token", async () => {
