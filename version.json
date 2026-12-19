@@ -3,6 +3,6 @@
   "versionName": "18.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v18.apk",
   "apkSha256": "cf7589644dc2883f6603a3973c86d125afad14ce3039467fc482720f6cd2bb72",
-  "changelog": "web: prevent icon font flash on load",
+  "changelog": "web: reply notifications, settings search v2, collapsible sections, draft autosave, auto theme",
   "mandatory": false
 }
