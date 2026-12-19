@@ -2,7 +2,7 @@
   "versionCode": 17,
   "versionName": "17.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v17.apk",
-  "apkSha256": "164275701958e8aa2a99cda0d0e4e66fbb287b43a94e3c083028c3426d9eef48",
-  "changelog": "Web: floating voice/workspace buttons on stage side",
+  "apkSha256": "7620a5c26788f5c855527fc8bdd2efd4fb78e224708499fce8d4793ac8654884",
+  "changelog": "Add char_gemini_idle_stage.mp4 stage-background video",
   "mandatory": false
 }
