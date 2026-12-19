@@ -118,7 +118,7 @@ button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;ba
 .status{color:var(--text2);line-height:1.8;font-size:14px}.ok{color:#16A34A}.bad{color:var(--err)}
 input[type=range]{width:100%;accent-color:var(--accent)}
 /* Auth screen */
-#authOverlay{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 55%,#fff),var(--accent) 60%,color-mix(in srgb,var(--accent) 78%,#000))}
+#authOverlay{z-index:50;background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 55%,#fff),var(--accent) 60%,color-mix(in srgb,var(--accent) 78%,#000))}
 .authBox{max-width:440px;margin:0 auto;padding:34px 22px;text-align:center;color:#fff}
 .authBox img{width:150px;height:150px;object-fit:contain;filter:drop-shadow(0 10px 24px rgba(7,26,46,.35))}
 .authBox h2{font-size:25px;margin:14px 0 8px}.authBox p{line-height:1.85;opacity:.95}
