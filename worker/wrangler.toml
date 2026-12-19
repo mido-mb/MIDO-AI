@@ -5,8 +5,7 @@ name = "k"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
 
-# Create it once with:  wrangler kv namespace create MIDO_KV
-# then paste the id it prints in place of the placeholder below.
+# KV namespace mido-kv is already created and bound below.
 # The binding name must stay MIDO_KV — the code looks for exactly that.
 [[kv_namespaces]]
 binding = "MIDO_KV"
