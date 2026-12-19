@@ -116,6 +116,11 @@ class SecurePreferences(
     )
     val characterAnimationEnabled: StateFlow<Boolean> = _characterAnimationEnabled.asStateFlow()
 
+    private val _useNewCharacterVideos = MutableStateFlow(
+        settingsPrefs.getBoolean(KEY_NEW_CHAR_VIDEOS, true)
+    )
+    val useNewCharacterVideos: StateFlow<Boolean> = _useNewCharacterVideos.asStateFlow()
+
     private val _reduceMotionSetting = MutableStateFlow(
         settingsPrefs.getBoolean(KEY_REDUCE_MOTION, false)
     )
@@ -252,6 +257,12 @@ class SecurePreferences(
     fun setCharacterAnimationEnabled(enabled: Boolean) {
         _characterAnimationEnabled.value = enabled
         settingsPrefs.edit().putBoolean(KEY_CHAR_ANIMATION, enabled).apply()
+        touchSettings()
+    }
+
+    fun setUseNewCharacterVideos(enabled: Boolean) {
+        _useNewCharacterVideos.value = enabled
+        settingsPrefs.edit().putBoolean(KEY_NEW_CHAR_VIDEOS, enabled).apply()
         touchSettings()
     }
 
@@ -542,6 +553,7 @@ class SecurePreferences(
         _languageDialect.value = LanguageDialect.SIMPLIFIED_FUSHA
         _discussionRounds.value = DEFAULT_DISCUSSION_ROUNDS
         _characterAnimationEnabled.value = true
+        _useNewCharacterVideos.value = true
         _reduceMotionSetting.value = false
         _themeMode.value = AppThemeMode.NAVY
         _accentColor.value = AppAccentColor.CYAN
@@ -635,6 +647,7 @@ class SecurePreferences(
         private const val KEY_SELECTED_ENGINE = "selected_engine"
         private const val KEY_STAGE_SIZE_RATIO = "stage_size_ratio"
         private const val KEY_CHAR_ANIMATION = "char_animation_enabled"
+        private const val KEY_NEW_CHAR_VIDEOS = "new_char_videos_enabled"
         private const val KEY_REDUCE_MOTION = "reduce_motion_setting"
         private const val KEY_TEMPERATURE = "temperature_setting"
         private const val KEY_DIALECT = "language_dialect"
