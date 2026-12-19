@@ -1,8 +1,8 @@
 {
-  "versionCode": 17,
-  "versionName": "17.0",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v17.apk",
-  "apkSha256": "7620a5c26788f5c855527fc8bdd2efd4fb78e224708499fce8d4793ac8654884",
-  "changelog": "Add char_gemini_idle_stage.mp4 stage-background video",
+  "versionCode": 18,
+  "versionName": "18.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v18.apk",
+  "apkSha256": "cf7589644dc2883f6603a3973c86d125afad14ce3039467fc482720f6cd2bb72",
+  "changelog": "web: prevent icon font flash on load",
   "mandatory": false
 }
