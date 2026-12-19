@@ -120,6 +120,7 @@ fun ChatScreen(
     val engineActivities by viewModel.engineActivities.collectAsStateWithLifecycle()
     val isDiscussionRunning by viewModel.isDiscussionRunning.collectAsStateWithLifecycle()
     val characterAnimationEnabled by viewModel.characterAnimationEnabled.collectAsStateWithLifecycle()
+    val useNewCharacterVideos by viewModel.useNewCharacterVideos.collectAsStateWithLifecycle()
     val reduceMotionSetting by viewModel.reduceMotionSetting.collectAsStateWithLifecycle()
     val reduceMotion = rememberReduceMotion() || reduceMotionSetting
     val hasFirstToken by viewModel.hasReceivedFirstToken.collectAsStateWithLifecycle()
@@ -349,6 +350,7 @@ fun ChatScreen(
                 CharacterStage(
                     engineActivities = engineActivities,
                     clipsEnabled = characterAnimationEnabled,
+                    useNewClips = useNewCharacterVideos,
                     onLaughFinished = { viewModel.onLaughFinished(it) },
                     engine = selectedEngine,
                     baseExpression = baseExpression,

@@ -145,6 +145,7 @@ fun CharacterStage(
     showTopControls: Boolean = true,
     engineActivities: Map<AiEngine, EngineActivity> = emptyMap(),
     clipsEnabled: Boolean = true,
+    useNewClips: Boolean = true,
     onLaughFinished: (AiEngine) -> Unit = {}
 ) {
     val palette = LocalMidoPalette.current
@@ -177,7 +178,7 @@ fun CharacterStage(
         },
         onLaughFinished = onLaughFinished
     )
-    val clips = rememberCharacterClips(playbacks)
+    val clips = rememberCharacterClips(playbacks, useNewClips)
 
     // The stage colour follows the clip rather than fighting it. Idle and working have the engine
     // colour baked in, the rest are almost white, and painting blue behind a white clip would

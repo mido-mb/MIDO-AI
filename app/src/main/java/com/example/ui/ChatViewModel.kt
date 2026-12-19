@@ -116,6 +116,7 @@ class ChatViewModel @JvmOverloads constructor(
     val selectedEngine: StateFlow<AiEngine> = securePreferences.selectedEngine
     val stageSizeRatio: StateFlow<Float> = securePreferences.stageSizeRatio
     val characterAnimationEnabled: StateFlow<Boolean> = securePreferences.characterAnimationEnabled
+    val useNewCharacterVideos: StateFlow<Boolean> = securePreferences.useNewCharacterVideos
     val reduceMotionSetting: StateFlow<Boolean> = securePreferences.reduceMotionSetting
     val temperature: StateFlow<Float> = securePreferences.temperature
     val languageDialect: StateFlow<LanguageDialect> = securePreferences.languageDialect
