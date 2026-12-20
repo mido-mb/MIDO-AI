@@ -3,6 +3,6 @@
   "versionName": "19.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v19.apk",
   "apkSha256": "e527f951e0f3e77df38de170c5ae50bbd4be668e60c5ae9589b32803ade64e2f",
-  "changelog": "Web: load counters and tools script",
+  "changelog": "Add web productivity lab batch 2026-12-20 02:00",
   "mandatory": false
 }
