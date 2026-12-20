@@ -2,7 +2,7 @@
   "versionCode": 18,
   "versionName": "18.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v18.apk",
-  "apkSha256": "65f0da4a7b59e7fd35920825a313634a164f3dcd15e3a2f94fc8bcd1d5190cfa",
-  "changelog": "Web: fix draft restore, clock/chip position, character blend, 6 more tools, counters total",
+  "apkSha256": "f66b73ff054b24a2183b55dba305a082ed8675adf958fd36119dfa79e6f503be",
+  "changelog": "Web redesign: organized leading-AI-tool layout, character avatars, 3D stage, quick actions, declutter",
   "mandatory": false
 }
