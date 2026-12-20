@@ -714,16 +714,16 @@ try{
 var syncSections=function(){};
 try{
  var cards=function(){return Array.prototype.slice.call(document.querySelectorAll('#settingsOverlay .card'));};
- var titleOf=function(card){var h=card.querySelector('h3');return h?norm(h.textContent.replace(/[▾▸]/g,'')):'';};
+ var titleOf=function(card){var h=card.querySelector('h3');return h?norm(h.textContent.replace(/expand_more/g,'')):'';};
  var isCol=function(card){var h=card.querySelector('h3');if(!h)return false;var n=h.nextElementSibling;while(n){if(n.style&&n.style.display==='none')return true;n=n.nextElementSibling;}return false;};
- var syncOne=function(card){var h=card.querySelector('h3');if(!h)return;var c=isCol(card);h.setAttribute('aria-expanded',c?'false':'true');var ch=h.querySelector('.mido-chev');if(ch)ch.textContent=c?'▸':'▾';};
+ var syncOne=function(card){var h=card.querySelector('h3');if(!h)return;var c=isCol(card);h.setAttribute('aria-expanded',c?'false':'true');var ch=h.querySelector('.mido-chev');if(ch)ch.style.transform=c?'rotate(90deg)':'';};
  syncSections=function(){cards().forEach(syncOne);};
  var saved=[];try{saved=JSON.parse(LS('mido-collapsed-sections')||'[]');}catch(e){}
  cards().forEach(function(card){
   var h=card.querySelector('h3');if(!h||h.dataset.midoCol)return;h.dataset.midoCol='1';
   if(!h.onclick)h.onclick=function(){var n=h.nextElementSibling;while(n){n.style.display=(n.style.display==='none')?'':'none';n=n.nextElementSibling;}};
   h.setAttribute('tabindex','0');h.setAttribute('role','button');h.title='طي / توسيع القسم';
-  var ch=document.createElement('span');ch.className='mido-chev';ch.setAttribute('aria-hidden','true');ch.style.cssText='float:left;font-size:14px;color:var(--text2)';ch.textContent='▾';h.appendChild(ch);
+  var ch=document.createElement('span');ch.className='mido-chev ms';ch.setAttribute('aria-hidden','true');ch.style.cssText='float:left;font-size:20px;color:var(--text2);transition:transform .2s';ch.textContent='expand_more';h.appendChild(ch);
   h.addEventListener('keydown',function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();h.click();}});
   h.addEventListener('click',function(){setTimeout(function(){syncOne(card);try{var list=cards().filter(isCol).map(titleOf);LS('mido-collapsed-sections',JSON.stringify(list));}catch(e){}},0);});
   if(saved.indexOf(titleOf(card))>-1&&!isCol(card))h.click();
