@@ -3,6 +3,6 @@
   "versionName": "18.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v18.apk",
   "apkSha256": "f66b73ff054b24a2183b55dba305a082ed8675adf958fd36119dfa79e6f503be",
-  "changelog": "Web: chat font-size slider, zen/focus mode, message timestamps toggle",
+  "changelog": "Add approved phone design reference",
   "mandatory": false
 }
