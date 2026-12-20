@@ -794,3 +794,169 @@ try{
 </script>
 </body>
 </html>
+/* ===== Batch 2026-12-20 (extended hour): voice rate/pitch, rotating welcome suggestions, quote/reply ===== */
+(function(){
+try{
+ if(document.getElementById('midoVoiceSliders'))return;
+ var el=function(id){return document.getElementById(id);};
+ var getNum=function(k,d){try{var v=parseFloat(localStorage.getItem(k));return isFinite(v)?v:d;}catch(e){return d;}};
+ var setNum=function(k,v){try{localStorage.setItem(k,String(v));}catch(e){}};
+ var clamp=function(v,a,b){return Math.min(b,Math.max(a,v));};
+
+ var st=document.createElement('style');st.id='midoBatch0105Style';
+ st.textContent=
+  '#midoVoiceSliders{padding:2px 4px 8px}'+
+  '#midoVoiceSliders .vrow{display:flex;align-items:center;gap:10px;margin-top:10px}'+
+  '#midoVoiceSliders label{flex:0 0 92px;font-size:13px;color:var(--text2)}'+
+  '#midoVoiceSliders input[type=range]{flex:1;accent-color:var(--accent);min-height:32px}'+
+  '#midoVoiceSliders .vval{flex:0 0 44px;text-align:end;font-size:13px;color:var(--text2);direction:ltr}'+
+  '#midoVoiceTest{margin-top:10px;min-height:40px;padding:0 16px}'+
+  '@keyframes midoChipIn{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}'+
+  '.chips.midoChipIn .chip{animation:midoChipIn .45s ease both}'+
+  '.chips.midoChipIn .chip:nth-child(2){animation-delay:.06s}'+
+  '.chips.midoChipIn .chip:nth-child(3){animation-delay:.12s}'+
+  '.chips.midoChipIn .chip:nth-child(4){animation-delay:.18s}'+
+  '.midoShuffle{margin-top:10px}'+
+  '.acts .midoQuoteBtn{transition:transform .18s ease}'+
+  '.acts .midoQuoteBtn:hover{transform:scale(1.15)}'+
+  '@media (prefers-reduced-motion:reduce){.chips.midoChipIn .chip{animation:none}.acts .midoQuoteBtn{transition:none}}';
+ document.head.appendChild(st);
+
+ /* 1) Voice rate + pitch sliders (persisted), applied to every spoken reply */
+ var voiceRate=clamp(getNum('mido-voice-rate',1),0.5,1.8);
+ var voicePitch=clamp(getNum('mido-voice-pitch',1),0.5,1.5);
+ if(typeof speak==='function'&&!speak.__midoVoiceCtl){
+  speak=function(t){
+   if(!('speechSynthesis' in window))return;
+   var u=new SpeechSynthesisUtterance(t);u.lang='ar';
+   u.rate=clamp(getNum('mido-voice-rate',1),0.5,1.8);
+   u.pitch=clamp(getNum('mido-voice-pitch',1),0.5,1.5);
+   speechSynthesis.cancel();speechSynthesis.speak(u);
+  };
+  speak.__midoVoiceCtl=1;
+ }
+ var voiceToggle=el('setVoice');
+ var voiceRow=voiceToggle?voiceToggle.closest('.srow'):null;
+ if(voiceRow){
+  var box=document.createElement('div');box.id='midoVoiceSliders';
+  box.innerHTML=
+   '<div class="vrow"><label for="midoVoiceRate">سرعة الصوت</label>'+
+   '<input type="range" id="midoVoiceRate" min="0.5" max="1.8" step="0.05" aria-label="سرعة الصوت">'+
+   '<span class="vval" id="midoVoiceRateVal"></span></div>'+
+   '<div class="vrow"><label for="midoVoicePitch">نبرة الصوت</label>'+
+   '<input type="range" id="midoVoicePitch" min="0.5" max="1.5" step="0.05" aria-label="نبرة الصوت">'+
+   '<span class="vval" id="midoVoicePitchVal"></span></div>'+
+   '<button class="ghost" id="midoVoiceTest" type="button">🔊 تجربة الصوت</button>'+
+   '<p class="note" id="midoVoiceNote">تُحفظ السرعة والنبرة في متصفحك وتُطبّق على قراءة الردود.</p>';
+  voiceRow.insertAdjacentElement('afterend',box);
+  var rateIn=el('midoVoiceRate'),pitchIn=el('midoVoicePitch');
+  rateIn.value=voiceRate;pitchIn.value=voicePitch;
+  var paint=function(){
+   el('midoVoiceRateVal').textContent=Number(rateIn.value).toFixed(2)+'×';
+   el('midoVoicePitchVal').textContent=Number(pitchIn.value).toFixed(2)+'×';
+  };
+  paint();
+  rateIn.addEventListener('input',function(){setNum('mido-voice-rate',rateIn.value);paint();});
+  pitchIn.addEventListener('input',function(){setNum('mido-voice-pitch',pitchIn.value);paint();});
+  el('midoVoiceTest').onclick=function(){
+   if(!('speechSynthesis' in window)){toast('المتصفح لا يدعم نطق الصوت');return;}
+   speak('أهلاً بك في MIDO AI، هذه تجربة لسرعة ونبرة الصوت.');
+  };
+  if(!('speechSynthesis' in window)){
+   rateIn.disabled=true;pitchIn.disabled=true;
+   el('midoVoiceNote').textContent='المتصفح الحالي لا يدعم نطق الصوت.';
+  }
+ }
+
+ /* 2) Rotating welcome suggestions + shuffle button */
+ var POOL=[
+  ['lightbulb','اشرح لي الذكاء الاصطناعي ببساطة'],
+  ['auto_stories','اكتب لي قصة قصيرة مشوّقة'],
+  ['code','ساعدني في تعلّم البرمجة خطوة بخطوة'],
+  ['summarize','لخّص لي فوائد القراءة'],
+  ['translate','ترجم لي جملة إلى الإنجليزية مع الشرح'],
+  ['school','اختبرني في الرياضيات بسؤال واحد'],
+  ['restaurant','اقترح لي وصفة سريعة بالمكوّنات المتوفرة'],
+  ['fitness_center','ضع لي خطة تمرين أسبوعية بسيطة'],
+  ['work','ساعدني أكتب سيرة ذاتية قوية'],
+  ['travel_explore','خطّط لي رحلة يوم واحد'],
+  ['psychology','أعطني فكرة مشروع صغير أبدأ به'],
+  ['history_edu','احكِ لي حدثاً تاريخياً مدهشاً']
+ ];
+ var offset=0;
+ var renderSet=function(chips){
+  chips.innerHTML='';
+  for(var i=0;i<4;i++){
+   (function(q){
+    var c=document.createElement('button');c.type='button';c.className='chip';
+    var ic=document.createElement('span');ic.className='ms';ic.textContent=q[0];
+    c.appendChild(ic);c.appendChild(document.createTextNode(q[1]));
+    c.onclick=function(){if(typeof send==='function')send(q[1]);};
+    chips.appendChild(c);
+   })(POOL[(offset+i)%POOL.length]);
+  }
+  chips.classList.remove('midoChipIn');void chips.offsetWidth;chips.classList.add('midoChipIn');
+ };
+ var advance=function(){
+  var empty=el('empty');if(!empty)return;
+  var chips=empty.querySelector('.chips');if(!chips)return;
+  offset=(offset+4)%POOL.length;renderSet(chips);
+ };
+ var ensureWelcome=function(){
+  var empty=el('empty');if(!empty)return;
+  var chips=empty.querySelector('.chips');
+  if(!chips||chips.dataset.midoRotate)return;
+  chips.dataset.midoRotate='1';
+  var sh=document.createElement('button');sh.type='button';
+  sh.className='chip midoShuffle';sh.setAttribute('aria-label','اقتراحات أخرى');
+  var ic=document.createElement('span');ic.className='ms';ic.textContent='shuffle';
+  sh.appendChild(ic);sh.appendChild(document.createTextNode('اقتراحات أخرى'));
+  sh.onclick=advance;
+  chips.insertAdjacentElement('afterend',sh);
+ };
+ ensureWelcome();
+ setInterval(ensureWelcome,1000);
+ setInterval(function(){
+  if(document.hidden)return;
+  var empty=el('empty');
+  if(!empty||empty.matches(':hover'))return;
+  advance();
+ },12000);
+
+ /* 3) Quote / reply action on AI messages */
+ var addQuoteButtons=function(){
+  document.querySelectorAll('.row.ai .acts').forEach(function(acts){
+   if(acts.querySelector('.midoQuoteBtn'))return;
+   var b=document.createElement('button');b.type='button';b.className='midoQuoteBtn';
+   b.innerHTML='<span class="ms">format_quote</span>';
+   b.title='اقتباس والرد';b.setAttribute('aria-label','اقتباس والرد');
+   b.onclick=function(){
+    var row=acts.closest('.row');var txt=row?row.querySelector('.txt'):null;
+    var raw=txt?String(txt.dataset.raw||txt.textContent||'').trim():'';
+    if(!raw)return;
+    if(raw.length>400)raw=raw.slice(0,400)+'…';
+    var quoted=raw.split('\n').map(function(l){return '> '+l;}).join('\n');
+    var inp=el('input');if(!inp)return;
+    var existing=inp.value.trim();
+    inp.value=quoted+'\n\n'+(existing&&existing.indexOf(quoted)!==0?existing:'');
+    inp.dispatchEvent(new Event('input',{bubbles:true}));
+    inp.focus();
+    try{inp.setSelectionRange(inp.value.length,inp.value.length);}catch(e){}
+    toast('تمت إضافة الاقتباس، اكتب ردّك');
+   };
+   acts.appendChild(b);
+  });
+ };
+ addQuoteButtons();
+ var msgs=el('msgs');
+ if(msgs&&window.MutationObserver){
+  var quoteTimer=null;
+  new MutationObserver(function(){
+   clearTimeout(quoteTimer);quoteTimer=setTimeout(addQuoteButtons,150);
+  }).observe(msgs,{childList:true,subtree:true});
+ }
+}catch(e){}
+})();
+</script>
+</body>
+</html>
