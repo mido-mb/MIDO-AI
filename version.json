@@ -2,7 +2,7 @@
   "versionCode": 18,
   "versionName": "18.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v18.apk",
-  "apkSha256": "cf7589644dc2883f6603a3973c86d125afad14ce3039467fc482720f6cd2bb72",
-  "changelog": "Web: fix stuck group typing, workspace run, floating overlap, toast and chip",
+  "apkSha256": "65f0da4a7b59e7fd35920825a313634a164f3dcd15e3a2f94fc8bcd1d5190cfa",
+  "changelog": "Web: fix draft restore, clock/chip position, character blend, 6 more tools, counters total",
   "mandatory": false
 }
