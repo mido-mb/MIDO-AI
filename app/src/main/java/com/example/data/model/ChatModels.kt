@@ -17,7 +17,7 @@ enum class AiEngine(
         arabicBadge = "Gemini",
         stageColor = Color(0xFF0BB4F6), // Blue
         defaultModel = "gemini-3.5-flash-lite",
-        keyConsoleUrl = "https://aistudio.google.com/app/apikey",
+        keyConsoleUrl = "https://aistudio.google.com/api-keys",
         keyConsoleName = "Google AI Studio"
     ),
     GROQ(
@@ -35,7 +35,7 @@ enum class AiEngine(
         arabicBadge = "OpenRouter",
         stageColor = Color(0xFF1E293B), // Black/Dark
         defaultModel = "openrouter/free",
-        keyConsoleUrl = "https://openrouter.ai/keys",
+        keyConsoleUrl = "https://openrouter.ai/settings/keys",
         keyConsoleName = "openrouter.ai/keys"
     ),
     COHERE(
@@ -43,7 +43,7 @@ enum class AiEngine(
         displayName = "Cohere",
         arabicBadge = "Cohere",
         stageColor = Color(0xFF76B900), // Matches the 4th green character hoodie & clips
-        defaultModel = "command-r-08-2024",
+        defaultModel = "command-a-03-2025",
         keyConsoleUrl = "https://dashboard.cohere.com/api-keys",
         keyConsoleName = "dashboard.cohere.com"
     ),
