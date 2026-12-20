@@ -62,8 +62,12 @@ fun WelcomeHelloOverlay(
     val writeProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
     val overlayAlpha = remember { Animatable(1f) }
     var dismissed by remember { mutableStateOf(false) }
+    var showStudioLogo by remember { mutableStateOf(true) }
 
     LaunchedEffect(reduceMotion) {
+        // MIDO STUDIO startup logo first, then the hello welcome.
+        delay(if (reduceMotion) 500L else 1200L)
+        showStudioLogo = false
         if (reduceMotion) {
             delay(500L)
         } else {
@@ -83,6 +87,37 @@ fun WelcomeHelloOverlay(
     }
 
     val rawHelloPath = remember { buildCursiveHelloAndroidPath() }
+
+    if (showStudioLogo) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.White)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (!dismissed) {
+                        dismissed = true
+                        onDismiss()
+                    }
+                }
+                .testTag("mido_studio_splash"),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.mido_studio_logo),
+                contentDescription = "MIDO STUDIO",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 340.dp)
+                    .aspectRatio(1f)
+                    .padding(32.dp)
+            )
+        }
+        return
+    }
 
     Box(
         modifier = modifier
