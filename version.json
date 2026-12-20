@@ -3,6 +3,6 @@
   "versionName": "18.0",
   "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v18.apk",
   "apkSha256": "cf7589644dc2883f6603a3973c86d125afad14ce3039467fc482720f6cd2bb72",
-  "changelog": "web: voice rate/pitch sliders, rotating suggestions, quote reply",
+  "changelog": "web: place voice/suggestions/quote batch inside final script",
   "mandatory": false
 }
