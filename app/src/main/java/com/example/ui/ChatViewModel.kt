@@ -255,9 +255,11 @@ class ChatViewModel @JvmOverloads constructor(
     private val engineLaughs = mutableMapOf<AiEngine, Long>()
     private val engineLaughJobs = mutableMapOf<AiEngine, Job>()
     private val chatQueues = mutableMapOf<AiEngine, MutableList<ChatRequest>>()
-    private val discussionQueue = mutableListOf<DiscussionRequest>()
-    private var discussionJob: Job? = null
-    private var discussionConversationId: Long? = null
+    // Group chat is parallel: every engine has its own queue + worker, so no
+    // character ever waits for another character to finish speaking.
+    private val groupQueues = mutableMapOf<AiEngine, MutableList<DiscussionRequest>>()
+    private val groupWorkers = mutableMapOf<AiEngine, Job>()
+    private val groupCurrentConversation = mutableMapOf<AiEngine, Long>()
     private var typingJob: Job? = null
     private val conversationMutex = Mutex()
 
@@ -697,8 +699,6 @@ class ChatViewModel @JvmOverloads constructor(
      * Typing therefore never drags a busy engine into listening.
      */
     private fun refreshActivities() {
-        val speaking = engineWork.entries
-            .firstOrNull { it.value.kind == WorkKind.DISCUSSION }?.key
         val listeningToMido: Set<AiEngine> = if (_isTyping.value || isVoiceListening.value) {
             if (selectedEngine.value == AiEngine.GROUP) {
                 AiEngine.individualEngines.toSet()
@@ -732,10 +732,6 @@ class ChatViewModel @JvmOverloads constructor(
                 engine in listeningToMido -> EngineActivity(
                     state = CharacterState.LISTENING,
                     label = "تسمع فيك…"
-                )
-                speaking != null && engine != speaking -> EngineActivity(
-                    state = CharacterState.LISTENING,
-                    label = "تسمع في ${speaking.displayName}…"
                 )
                 engineLaughs.containsKey(engine) -> EngineActivity(
                     state = CharacterState.LAUGHING,
@@ -872,7 +868,7 @@ class ChatViewModel @JvmOverloads constructor(
             // work is running in this chat: a queue note or a "Groq is busy"
             // note has to survive for as long as it is true.
             if (engineWork.values.none { it.conversationId == convId } &&
-                discussionConversationId != convId
+                groupCurrentConversation.values.none { it == convId } && groupQueues.values.none { queue -> queue.any { it.conversationId == convId } }
             ) {
                 repository.clearConversationErrors(convId)
             }
@@ -900,8 +896,8 @@ class ChatViewModel @JvmOverloads constructor(
             }
 
             if (currentEngine == AiEngine.GROUP && targetedEngine == null) {
-                // A second group message during a discussion queues a whole
-                // sequence instead of vanishing.
+                // A group message during a discussion is queued per engine and
+                // answered by each engine as soon as that engine is free.
                 submitDiscussion(
                     DiscussionRequest(
                         conversationId = convId,
@@ -1135,7 +1131,7 @@ class ChatViewModel @JvmOverloads constructor(
     /** Exactly one more discussion round over the current transcript, then it stops. */
     fun continueGroupDiscussion() {
         val convId = _currentConversationId.value ?: return
-        if (selectedEngine.value != AiEngine.GROUP || _isDiscussionRunning.value) return
+        if (selectedEngine.value != AiEngine.GROUP) return
         viewModelScope.launch {
             val current = repository.getMessagesOnce(convId)
             val latestUser = current.lastOrNull { it.role == ChatRepository.ROLE_USER }
@@ -1146,7 +1142,6 @@ class ChatViewModel @JvmOverloads constructor(
             ) {
                 return@launch
             }
-            if (_isDiscussionRunning.value) return@launch
             submitDiscussion(
                 DiscussionRequest(
                     conversationId = convId,
@@ -1160,171 +1155,150 @@ class ChatViewModel @JvmOverloads constructor(
     }
 
     private fun submitDiscussion(request: DiscussionRequest) {
-        if (_isDiscussionRunning.value) {
-            discussionQueue.add(request)
-            return
-        }
-        startDiscussion(request)
-    }
-
-    private fun startDiscussion(request: DiscussionRequest) {
+        // Parallel group chat: the request is queued per engine and every
+        // engine's worker starts at once. Nobody waits for a colleague; a
+        // character only ever waits for its own previous reply. A new user
+        // message sent mid-discussion is queued the same way and answered
+        // by each engine as soon as that engine is free.
         _isDiscussionRunning.value = true
-        discussionConversationId = request.conversationId
+        _groupRoundInfo.value = "المحادثة الجماعية • الكل يهدر في نفس الوقت"
+        AiEngine.individualEngines.forEach { engine ->
+            groupQueues.getOrPut(engine) { mutableListOf() }.add(request)
+            ensureGroupWorker(engine)
+        }
         refreshActivities()
-        discussionJob = viewModelScope.launch {
+    }
+
+    private fun ensureGroupWorker(engine: AiEngine) {
+        if (groupWorkers[engine]?.isActive == true) return
+        groupWorkers[engine] = viewModelScope.launch {
             try {
-                runDiscussion(request)
-            } finally {
-                _isDiscussionRunning.value = false
-                _groupRoundInfo.value = null
-                discussionJob = null
-                discussionConversationId = null
-                refreshActivities()
-                // stopDiscussion clears the queue before cancelling, so a
-                // stopped sequence never restarts a queued one by surprise.
-                discussionQueue.firstOrNull()?.let { next ->
-                    discussionQueue.removeAt(0)
-                    startDiscussion(next)
+                while (true) {
+                    val request = groupQueues[engine]?.firstOrNull() ?: break
+                    groupCurrentConversation[engine] = request.conversationId
+                    try {
+                        runGroupChain(engine, request)
+                    } finally {
+                        val queue = groupQueues[engine]
+                        if (queue != null && queue.isNotEmpty() && queue.first() == request) {
+                            queue.removeAt(0)
+                        }
+                        groupCurrentConversation.remove(engine)
+                    }
                 }
+            } finally {
+                groupWorkers.remove(engine)
+                if (groupQueues[engine]?.isNotEmpty() == true) {
+                    ensureGroupWorker(engine)
+                }
+                updateDiscussionRunning()
             }
         }
     }
 
-    private suspend fun runDiscussion(request: DiscussionRequest) {
-        val convId = request.conversationId
-        // Failed, keyless or stopped by Mido: out for the rest of this sequence.
-        val out = mutableSetOf<AiEngine>()
-        val noted = mutableSetOf<AiEngine>()
-
-        suspend fun noteOnce(engine: AiEngine, text: String, type: ChatErrorType) {
-            if (!noted.add(engine)) return
-            repository.insertErrorMessage(
-                conversationId = convId,
-                errorText = text,
-                errorType = type,
-                failedPrompt = null,
-                failedImagePath = null,
-                engine = engine
-            )
+    private fun updateDiscussionRunning() {
+        val running = groupWorkers.values.any { it.isActive } ||
+            groupQueues.values.any { it.isNotEmpty() }
+        _isDiscussionRunning.value = running
+        if (!running) {
+            _groupRoundInfo.value = null
         }
+        refreshActivities()
+    }
 
-        val rounds = mutableListOf<Boolean>()
-        if (request.answerRound) rounds.add(true)
-        repeat(request.discussionRounds.coerceAtLeast(0)) { rounds.add(false) }
-
-        var discussionIndex = 0
+    /**
+     * One engine's replies to one group message: its answer, then its
+     * discussion follow-ups, each starting as soon as this engine's own
+     * previous reply is done and reading the freshest transcript, so it
+     * reacts to whichever colleague messages have already landed. The
+     * order characters appear in is simply whoever's API answers first.
+     */
+    private suspend fun runGroupChain(engine: AiEngine, request: DiscussionRequest) {
+        val convId = request.conversationId
+        val rounds: List<Boolean> = (if (request.answerRound) listOf(true) else emptyList()) +
+            List(request.discussionRounds) { false }
         for (isAnswerRound in rounds) {
-            if (!isAnswerRound) discussionIndex++
-            // Round 1 is one shared snapshot ending at Mido's message, so the
-            // four answers are genuinely independent. Discussion turns reload
-            // the transcript instead, which is how an engine sees the replies
-            // its colleagues gave earlier in the same round.
-            val answerSnapshot = if (isAnswerRound) {
-                boundedTranscript(
-                    repository.getMessagesOnce(convId)
-                        .filter { it.id <= request.cutoffUserMessageId }
+            if (!hasKeyFor(engine)) {
+                setEngineConfusion(engine)
+                noteOnce(
+                    convId, engine,
+                    "⚠️ ${engine.displayName} ما شاركش في النقاش: ما كاش مفتاح API لهاد المحرك. الباقين يكملو."
                 )
-            } else {
-                null
+                return
             }
-
-            for (engine in AiEngine.individualEngines) {
-                if (engine in out) continue
-                _groupRoundInfo.value = when {
-                    isAnswerRound -> "جولة الإجابة • دور: ${engine.displayName}"
-                    request.isContinue -> "جولة نقاش إضافية • دور: ${engine.displayName}"
-                    else -> "جولة النقاش $discussionIndex من ${request.discussionRounds} • دور: ${engine.displayName}"
-                }
-
-                if (!securePreferences.hasKeyForEngine(engine)) {
-                    out.add(engine)
-                    setConfusion(engine, ChatErrorType.NO_KEY)
-                    noteOnce(
-                        engine,
-                        "${engine.displayName} ما شاركش: ما عندوش مفتاح في الإعدادات. الباقين يكملو بلا بيه.",
-                        ChatErrorType.NO_KEY
+            // Claim this engine as soon as it is free. It may be finishing
+            // its own previous reply, a solo chat, or an assigned task; it
+            // never waits for another character.
+            var history: List<ChatMessageEntity> = emptyList()
+            var claimed = false
+            while (!claimed) {
+                history = if (isAnswerRound) {
+                    boundedTranscript(
+                        repository.getMessagesOnce(convId)
+                            .filter { it.id <= request.cutoffUserMessageId }
                     )
-                    continue
+                } else {
+                    transcriptFor(convId, request.cutoffUserMessageId)
                 }
-                // Busy on its own task or a chat turn. It sits this round out
-                // rather than answering twice at once under one name, and it
-                // can rejoin a later round if it has finished by then.
-                if (engineWork.containsKey(engine)) {
-                    noteOnce(
-                        engine,
-                        "${engine.displayName} مشغول بمهمتو، ما شاركش في هذي الجولة.",
-                        ChatErrorType.API_ERROR
-                    )
-                    continue
-                }
-
-                val history = answerSnapshot
-                    ?: transcriptFor(convId, request.cutoffUserMessageId)
-                val claimed = registerWork(
+                claimed = registerWork(
                     engine,
-                    EngineWork(
-                        kind = WorkKind.DISCUSSION,
-                        conversationId = convId,
-                        label = if (isAnswerRound) "يجاوب ميدو…" else "يناقش زملاءو…",
-                        startedAt = System.currentTimeMillis(),
-                        fileAnalysis = engine == AiEngine.GEMINI &&
-                            history.any { !it.imagePath.isNullOrBlank() }
-                    )
+                    WorkKind.DISCUSSION,
+                    convId,
+                    fileAnalysis = history.any { it.role == ChatRepository.ROLE_USER && it.fileName != null }
                 )
-                if (!claimed) continue
-                _activeSpeakingEngine.value = engine
-                refreshActivities()
-
-                var outcome: TurnOutcome? = null
-                var stoppedByMido = false
-                try {
-                    coroutineScope {
-                        // The turn is its own job so the per-engine stop button
-                        // cancels this engine's OkHttp call through awaitClose
-                        // without killing the whole discussion.
-                        val turn = async {
-                            streamReply(
-                                conversationId = convId,
+                if (!claimed) delay(200)
+            }
+            _activeSpeakingEngine.value = engine
+            val result: Result<Unit> = try {
+                coroutineScope {
+                    val turn = async {
+                        streamReply(
+                            engine = engine,
+                            conversationId = convId,
+                            history = history,
+                            systemPrompt = groupSystemPrompt(
                                 engine = engine,
-                                systemPrompt = buildEnrichedSystemPrompt(
-                                    groupSystemPrompt(engine, answerRound = isAnswerRound)
-                                ),
-                                history = history
-                            )
-                        }
-                        engineJobs[engine] = turn
-                        outcome = try {
-                            turn.await()
-                        } catch (e: CancellationException) {
-                            if (!isActive) throw e
-                            stoppedByMido = true
-                            null
-                        }
+                                answerRound = isAnswerRound
+                            ),
+                            allowTools = false,
+                            workKind = WorkKind.DISCUSSION
+                        )
                     }
-                } finally {
-                    unregisterWork(engine)
+                    engineJobs[engine] = turn
+                    try {
+                        turn.await()
+                    } finally {
+                        if (engineJobs[engine] === turn) engineJobs.remove(engine)
+                    }
                 }
-
-                if (stoppedByMido) {
-                    out.add(engine)
-                    noteOnce(
-                        engine,
-                        "وقفت ${engine.displayName} في هذي الجولة، فما يكملش النقاش. الباقين يكملو.",
-                        ChatErrorType.API_ERROR
-                    )
+            } catch (e: CancellationException) {
+                if (currentCoroutineContext().isActive) {
+                    // Mido stopped this character mid-reply; it sits out the
+                    // rest of this chain while the others keep talking.
+                    Result.failure(e)
+                } else {
+                    throw e
                 }
-                outcome?.takeIf { !it.succeeded }?.let { failure ->
-                    out.add(engine)
-                    noteOnce(
-                        engine,
-                        "${engine.displayName} ما قدرش يكمّل: ${failure.errorMessage} ما نبدلوهش بمحرك آخر، لأن البديل حيهدر باسم غلط. الباقين يكملو.",
-                        failure.errorType ?: ChatErrorType.API_ERROR
-                    )
-                }
+            } finally {
+                unregisterWork(engine)
                 processQueue(engine)
-                // Short on purpose: nobody holds the turn during this gap, so a
-                // long one would show all four back at normal between speakers.
-                delay(200L)
+            }
+            if (result.isFailure) {
+                val error = result.exceptionOrNull()
+                if (error is CancellationException) {
+                    noteOnce(
+                        convId, engine,
+                        "⏹️ ${engine.displayName} وقف، ما يكملش النقاش. الباقين يكملو."
+                    )
+                } else {
+                    val classified = classifyChatError(error)
+                    setEngineError(engine, classified)
+                    noteOnce(
+                        convId, engine,
+                        "⚠️ ${engine.displayName} تعذر عليه يكمل النقاش (${chatErrorLabel(classified)}). الباقين يكملو."
+                    )
+                }
+                return
             }
         }
     }
@@ -1346,13 +1320,13 @@ class ChatViewModel @JvmOverloads constructor(
             answerRound ->
                 "هذي جولة الإجابة: زملاؤك يجاوبوا على نفس الرسالة في نفس الوقت وانت ما شفتش ردودهم عليها. جاوب ميدو مباشرة برأيك انت، بلا ما تخمّن واش قالوا وبلا ما تكتب ردود في بلاصتهم."
             else ->
-                "هذي جولة نقاش: قدامك ردود زملاؤك كاملة. لازم ترد على زميل واحد على الأقل بالاسم — وافقو، اختلف معاه، صحّحلو نقطة، ولا ابني على كلامو — واذكر النقطة بعينها بدل الكلام العام. ما تعاودش إجابتك الأولى ولا تعاود واش قالوه، وإذا غيّرت رأيك قولها صراحة وعلاش. اختم بما يفيد ميدو عملياً."
+                "هذي جولة نقاش: زملاؤك يهدروا معاك في نفس الوقت، وقدامك الردود اللي وصلت حتى الآن. ما تستناش حتى واحد، رد على اللي وصلك. لازم ترد على زميل واحد على الأقل بالاسم — وافقو، اختلف معاه، صحّحلو نقطة، ولا ابني على كلامو — واذكر النقطة بعينها بدل الكلام العام. ما تعاودش إجابتك الأولى ولا تعاود واش قالوه، وإذا غيّرت رأيك قولها صراحة وعلاش. اختم بما يفيد ميدو عملياً."
         }
         return "${_activeMode.value.systemPrompt} " +
             "أنت ${engine.displayName}، واحد من أربعة محركات في محادثة جماعية داخل تطبيق MIDO AI. زملاؤك هم $colleagues، والمستخدم اسمو ميدو. " +
             "النص اللي يوصلك معلّم باسم صاحب كل رسالة: [ميدو] هو المستخدم، وكل محرك معلّم باسمو بين قوسين، أما رسائلك انت فتوصلك كدورك بلا اسم. " +
             "خاطب زملاؤك بأسمائهم كي ترد عليهم، وما تتكلمش باسم محرك آخر ولا توقّع باسمك في أول الرد لأن التطبيق يعلّمو وحدو. " +
-            "خليك مختصر ومفيد، لأن ثلاثة آخرين حيهدرا بعدك وحصة كل واحد مجانية ومحدودة. " +
+            "خليك مختصر ومفيد، لأن زملاؤك يهدروا معاك في نفس الوقت وحصة كل واحد مجانية ومحدودة. " +
             turnInstruction
     }
 
@@ -1768,8 +1742,8 @@ class ChatViewModel @JvmOverloads constructor(
     }
 
     fun stopDiscussion() {
-        discussionQueue.clear()
-        discussionJob?.cancel()
+        groupQueues.values.forEach { it.clear() }
+        groupWorkers.values.toList().forEach { it.cancel() }
     }
 
     /**
@@ -1794,8 +1768,11 @@ class ChatViewModel @JvmOverloads constructor(
 
     /** Deleting a chat stops the work in that chat and leaves the rest alone. */
     private fun cancelWorkInConversation(conversationId: Long) {
-        discussionQueue.removeAll { it.conversationId == conversationId }
-        if (discussionConversationId == conversationId) discussionJob?.cancel()
+        groupQueues.values.forEach { queue ->
+            queue.removeAll { it.conversationId == conversationId }
+        }
+        groupCurrentConversation.filterValues { it == conversationId }.keys.toList()
+            .forEach { groupWorkers[it]?.cancel() }
         chatQueues.values.forEach { queue ->
             queue.removeAll { it.conversationId == conversationId }
         }
