@@ -1221,16 +1221,8 @@ class ChatViewModel @JvmOverloads constructor(
         suspend fun noteOnce(text: String) {
             if (!noted) {
                 noted = true
-                repository.addMessage(
-                    MessageEntity(
-                        conversationId = convId,
-                        role = ChatRepository.ROLE_MODEL,
-                        engine = engine.name,
-                        content = text,
-                        createdAt = System.currentTimeMillis(),
-                        isStreaming = false
-                    )
-                )
+                val placeholder = repository.insertModelPlaceholder(convId, engine)
+                repository.updateModelMessage(placeholder, text, false)
             }
         }
         for (isAnswerRound in rounds) {
@@ -1260,6 +1252,8 @@ class ChatViewModel @JvmOverloads constructor(
                     EngineWork(
                         kind = WorkKind.DISCUSSION,
                         conversationId = convId,
+                        label = "يشارك في النقاش الجماعي…",
+                        startedAt = System.currentTimeMillis(),
                         fileAnalysis = history.any { it.imagePath != null }
                     )
                 )
@@ -1287,7 +1281,7 @@ class ChatViewModel @JvmOverloads constructor(
                 }
             } catch (e: CancellationException) {
                 if (currentCoroutineContext().isActive) {
-                    TurnOutcome.StoppedByMido
+                    TurnOutcome(ChatErrorType.API_ERROR, "__stopped__")
                 } else {
                     throw e
                 }
@@ -1295,20 +1289,17 @@ class ChatViewModel @JvmOverloads constructor(
                 unregisterWork(engine)
                 processQueue(engine)
             }
-            when (outcome) {
-                TurnOutcome.Completed -> Unit
-                TurnOutcome.StoppedByMido -> {
+            if (!outcome.succeeded) {
+                if (outcome.errorMessage == "__stopped__") {
                     noteOnce(
                         "⏹️ ${engine.displayName} وقف، ما يكملش النقاش. الباقين يكملو."
                     )
-                    return
-                }
-                is TurnOutcome.Failed -> {
+                } else {
                     noteOnce(
-                        "⚠️ ${engine.displayName} تعذر عليه يكمل النقاش (${chatErrorLabel(outcome.type)}). الباقين يكملو."
+                        "⚠️ ${engine.displayName} تعذر عليه يكمل النقاش: ${outcome.errorMessage ?: "صرا مشكل في الرد."} الباقين يكملو."
                     )
-                    return
                 }
+                return
             }
         }
     }
