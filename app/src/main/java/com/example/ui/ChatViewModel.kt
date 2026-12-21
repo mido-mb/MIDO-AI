@@ -1217,11 +1217,26 @@ class ChatViewModel @JvmOverloads constructor(
         val convId = request.conversationId
         val rounds: List<Boolean> = (if (request.answerRound) listOf(true) else emptyList()) +
             List(request.discussionRounds) { false }
+        var noted = false
+        suspend fun noteOnce(text: String) {
+            if (!noted) {
+                noted = true
+                repository.addMessage(
+                    MessageEntity(
+                        conversationId = convId,
+                        role = ChatRepository.ROLE_MODEL,
+                        engine = engine.name,
+                        content = text,
+                        createdAt = System.currentTimeMillis(),
+                        isStreaming = false
+                    )
+                )
+            }
+        }
         for (isAnswerRound in rounds) {
-            if (!hasKeyFor(engine)) {
-                setEngineConfusion(engine)
+            if (!securePreferences.hasKeyForEngine(engine)) {
+                setConfusion(engine, ChatErrorType.NO_KEY)
                 noteOnce(
-                    convId, engine,
                     "⚠️ ${engine.displayName} ما شاركش في النقاش: ما كاش مفتاح API لهاد المحرك. الباقين يكملو."
                 )
                 return
@@ -1229,7 +1244,7 @@ class ChatViewModel @JvmOverloads constructor(
             // Claim this engine as soon as it is free. It may be finishing
             // its own previous reply, a solo chat, or an assigned task; it
             // never waits for another character.
-            var history: List<ChatMessageEntity> = emptyList()
+            var history: List<MessageEntity> = emptyList()
             var claimed = false
             while (!claimed) {
                 history = if (isAnswerRound) {
@@ -1242,26 +1257,25 @@ class ChatViewModel @JvmOverloads constructor(
                 }
                 claimed = registerWork(
                     engine,
-                    WorkKind.DISCUSSION,
-                    convId,
-                    fileAnalysis = history.any { it.role == ChatRepository.ROLE_USER && it.fileName != null }
+                    EngineWork(
+                        kind = WorkKind.DISCUSSION,
+                        conversationId = convId,
+                        fileAnalysis = history.any { it.imagePath != null }
+                    )
                 )
                 if (!claimed) delay(200)
             }
             _activeSpeakingEngine.value = engine
-            val result: Result<Unit> = try {
+            val outcome: TurnOutcome = try {
                 coroutineScope {
                     val turn = async {
                         streamReply(
-                            engine = engine,
                             conversationId = convId,
-                            history = history,
-                            systemPrompt = groupSystemPrompt(
-                                engine = engine,
-                                answerRound = isAnswerRound
+                            engine = engine,
+                            systemPrompt = buildEnrichedSystemPrompt(
+                                groupSystemPrompt(engine, answerRound = isAnswerRound)
                             ),
-                            allowTools = false,
-                            workKind = WorkKind.DISCUSSION
+                            history = history
                         )
                     }
                     engineJobs[engine] = turn
@@ -1273,9 +1287,7 @@ class ChatViewModel @JvmOverloads constructor(
                 }
             } catch (e: CancellationException) {
                 if (currentCoroutineContext().isActive) {
-                    // Mido stopped this character mid-reply; it sits out the
-                    // rest of this chain while the others keep talking.
-                    Result.failure(e)
+                    TurnOutcome.StoppedByMido
                 } else {
                     throw e
                 }
@@ -1283,22 +1295,20 @@ class ChatViewModel @JvmOverloads constructor(
                 unregisterWork(engine)
                 processQueue(engine)
             }
-            if (result.isFailure) {
-                val error = result.exceptionOrNull()
-                if (error is CancellationException) {
+            when (outcome) {
+                TurnOutcome.Completed -> Unit
+                TurnOutcome.StoppedByMido -> {
                     noteOnce(
-                        convId, engine,
                         "⏹️ ${engine.displayName} وقف، ما يكملش النقاش. الباقين يكملو."
                     )
-                } else {
-                    val classified = classifyChatError(error)
-                    setEngineError(engine, classified)
-                    noteOnce(
-                        convId, engine,
-                        "⚠️ ${engine.displayName} تعذر عليه يكمل النقاش (${chatErrorLabel(classified)}). الباقين يكملو."
-                    )
+                    return
                 }
-                return
+                is TurnOutcome.Failed -> {
+                    noteOnce(
+                        "⚠️ ${engine.displayName} تعذر عليه يكمل النقاش (${chatErrorLabel(outcome.type)}). الباقين يكملو."
+                    )
+                    return
+                }
             }
         }
     }
