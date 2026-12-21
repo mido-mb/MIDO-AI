@@ -1,8 +1,8 @@
 {
-  "versionCode": 20,
-  "versionName": "20.0",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v20.apk",
-  "apkSha256": "64937b5c45dfe8238b7f195742b0a70c3c78cc208ac707e844824068dea1b3fb",
-  "changelog": "Publish MIDO STUDIO startup logo on app and website",
+  "versionCode": 21,
+  "versionName": "21.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v21.apk",
+  "apkSha256": "3ed78e2f70f1dc9bd8321235a3a45b05d6966950ec85ae7550b75cd86c58089e",
+  "changelog": "release: MIDO AI v21 — 100 AI features, appearance fix, new videos off (under edit)",
   "mandatory": false
 }
