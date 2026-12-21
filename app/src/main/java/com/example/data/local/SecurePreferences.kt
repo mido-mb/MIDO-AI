@@ -117,7 +117,7 @@ class SecurePreferences(
     val characterAnimationEnabled: StateFlow<Boolean> = _characterAnimationEnabled.asStateFlow()
 
     private val _useNewCharacterVideos = MutableStateFlow(
-        settingsPrefs.getBoolean(KEY_NEW_CHAR_VIDEOS, true)
+        settingsPrefs.getBoolean(KEY_NEW_CHAR_VIDEOS, false)
     )
     val useNewCharacterVideos: StateFlow<Boolean> = _useNewCharacterVideos.asStateFlow()
 
@@ -183,6 +183,30 @@ class SecurePreferences(
         AppFontScale.fromName(settingsPrefs.getString(KEY_FONT_SCALE, AppFontScale.MEDIUM.name))
     )
     val fontScale: StateFlow<AppFontScale> = _fontScale.asStateFlow()
+
+    // Keep every SecurePreferences instance in sync: MainActivity and the
+    // ViewModel each create their own instance, so without this listener a
+    // theme/accent/font change made in Settings never reached the UI.
+    private val appearanceSyncListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                KEY_THEME_MODE -> _themeMode.value = AppThemeMode.fromName(
+                    settingsPrefs.getString(KEY_THEME_MODE, AppThemeMode.NAVY.name)
+                )
+                KEY_ACCENT_COLOR -> _accentColor.value = AppAccentColor.fromName(
+                    settingsPrefs.getString(KEY_ACCENT_COLOR, AppAccentColor.CYAN.name)
+                )
+                KEY_FONT_SCALE -> _fontScale.value = AppFontScale.fromName(
+                    settingsPrefs.getString(KEY_FONT_SCALE, AppFontScale.MEDIUM.name)
+                )
+                KEY_NEW_CHAR_VIDEOS -> _useNewCharacterVideos.value =
+                    settingsPrefs.getBoolean(KEY_NEW_CHAR_VIDEOS, false)
+            }
+        }
+
+    init {
+        settingsPrefs.registerOnSharedPreferenceChangeListener(appearanceSyncListener)
+    }
 
     private val _hasGeminiKey = MutableStateFlow(loadApiKeyInternal(AiEngine.GEMINI) != null)
     val hasGeminiKey: StateFlow<Boolean> = _hasGeminiKey.asStateFlow()
@@ -553,7 +577,7 @@ class SecurePreferences(
         _languageDialect.value = LanguageDialect.SIMPLIFIED_FUSHA
         _discussionRounds.value = DEFAULT_DISCUSSION_ROUNDS
         _characterAnimationEnabled.value = true
-        _useNewCharacterVideos.value = true
+        _useNewCharacterVideos.value = false
         _reduceMotionSetting.value = false
         _themeMode.value = AppThemeMode.NAVY
         _accentColor.value = AppAccentColor.CYAN
@@ -647,7 +671,7 @@ class SecurePreferences(
         private const val KEY_SELECTED_ENGINE = "selected_engine"
         private const val KEY_STAGE_SIZE_RATIO = "stage_size_ratio"
         private const val KEY_CHAR_ANIMATION = "char_animation_enabled"
-        private const val KEY_NEW_CHAR_VIDEOS = "new_char_videos_enabled"
+        private const val KEY_NEW_CHAR_VIDEOS = "new_char_videos_enabled_v2"
         private const val KEY_REDUCE_MOTION = "reduce_motion_setting"
         private const val KEY_TEMPERATURE = "temperature_setting"
         private const val KEY_DIALECT = "language_dialect"
