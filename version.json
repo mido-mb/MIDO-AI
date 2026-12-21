@@ -1,8 +1,8 @@
 {
-  "versionCode": 21,
-  "versionName": "21.0",
-  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v21.apk",
-  "apkSha256": "3ed78e2f70f1dc9bd8321235a3a45b05d6966950ec85ae7550b75cd86c58089e",
-  "changelog": "release: MIDO AI v21 — 100 AI features, appearance fix, new videos off (under edit)",
+  "versionCode": 22,
+  "versionName": "22.0",
+  "apkUrl": "https://github.com/mido-mb/MIDO-AI/releases/download/apk-latest/MidoAI-v22.apk",
+  "apkSha256": "06d16fab5cd20ca9e130fea83f0ba02d25c49acb2290409a711036dc5b6cca09",
+  "changelog": "fix(app): import currentCoroutineContext (v22)",
   "mandatory": false
 }
