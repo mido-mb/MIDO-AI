@@ -16,6 +16,7 @@ import com.example.data.local.MemoryEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.SecurePreferences
 import com.example.data.model.AiEngine
+import com.example.data.model.AiFeatures
 import com.example.data.model.AppAccentColor
 import com.example.data.model.AppFontScale
 import com.example.data.model.AppThemeMode
@@ -2172,6 +2173,8 @@ class ChatViewModel @JvmOverloads constructor(
             sb.append("\n\n[معلومات وتفضيلات يتذكرها النظام عن المستخدم]:\n")
             savedNotes.forEach { sb.append("- ").append(it.note).append("\n") }
         }
+        // Enabled «الميزات» toggles steer the existing engines.
+        sb.append(AiFeatures.enabledInstruction(getApplication<Application>()))
         return sb.toString()
     }
 
