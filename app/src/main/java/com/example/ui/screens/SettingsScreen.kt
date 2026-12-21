@@ -286,6 +286,7 @@ fun SettingsScreen(
 
     val showAppearance = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.APPEARANCE
     val showKeys = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.KEYS
+    var showAiFeatures by remember { mutableStateOf(false) }
     val showBehavior = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.BEHAVIOR
     val showData = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.DATA
     val showSystem = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.SYSTEM
@@ -646,8 +647,8 @@ fun SettingsScreen(
                             testTag = "character_clips_switch"
                         )
                         SettingsSwitchRow(
-                            title = "الفيديوهات الجديدة",
-                            description = "تشغيلها يعرض فيديوهات الشخصية الجديدة، وإطفاؤها يرجّع الفيديوهات الأصلية كما كانت.",
+                            title = "الفيديوهات الجديدة (تحت التعديل)",
+                            description = "تحت التعديل — تشغيلها يعرض فيديوهات الشخصية الجديدة، وإطفاؤها يرجّع الفيديوهات الأصلية كما كانت.",
                             checked = useNewCharacterVideos,
                             onCheckedChange = { viewModel.securePreferences.setUseNewCharacterVideos(it) },
                             testTag = "new_character_videos_switch"
@@ -663,7 +664,43 @@ fun SettingsScreen(
                     }
                 }
 
-                // ================================================= المحركات والمفاتيح
+                // ================================================= الميزات
+        if (showAiFeatures) {
+            AiFeaturesDialog(onDismiss = { showAiFeatures = false })
+        }
+        SettingsGroupHeader("الميزات")
+        SettingsSectionCard(
+            title = "الميزات",
+            icon = Icons.Outlined.Star
+        ) {
+            Text(
+                text = "100 ميزة ذكاء اصطناعي جديدة، لكل ميزة مفتاح تشغيل خاص بها. فعّل ما تريد وسيُطبَّق في المحادثة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.stageBlue,
+                contentColor = palette.onPrimary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showAiFeatures = true }
+                    .testTag("ai_features_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "✨ الميزات",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+            }
+        }
+
+        // ================================================= المحركات والمفاتيح
                 if (showKeys) {
                     SettingsGroupHeader("المحركات والمفاتيح")
 
